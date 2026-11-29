@@ -9,8 +9,9 @@ test passes them in.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import datetime
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -19,6 +20,7 @@ from app.api import health, uploads
 from app.api.health import Check
 from app.config import Settings
 from app.db import Database, create_pool
+from app.services.plan import utcnow
 from app.services.uploads import Storage, UploadService
 from app.storage.presigner import Presigner, StorageError, make_client
 from app.web import problem
@@ -35,6 +37,7 @@ def create_app(
     db: Database | None = None,
     storage: Storage | None = None,
     verifier: Verifier | None = None,
+    clock: Callable[[], datetime] = utcnow,
 ) -> FastAPI:
     owned: list[Database] = []
 
@@ -53,7 +56,7 @@ def create_app(
                 jwks_url=settings.jwks_url,
                 client_id=settings.cognito_client_id,
             )
-        app.state.uploads = UploadService(database, app.state.storage, settings)
+        app.state.uploads = UploadService(database, app.state.storage, settings, clock=clock)
         app.state.readiness_checks = [Check("database", database.ping)]
         try:
             yield
