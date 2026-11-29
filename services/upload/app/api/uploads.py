@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
 
 from app.api.models import CreateUploadRequest
+from app.ratelimit import Limiters
 from app.services.uploads import UploadService
 from app.web.auth import Claims, require_user
 
@@ -27,14 +28,23 @@ def _service(request: Request) -> UploadService:
     return service
 
 
+def _limiters(request: Request) -> Limiters:
+    limiters: Limiters = request.app.state.limiters
+    return limiters
+
+
 @router.post("", status_code=201)
 def create_upload(
     body: CreateUploadRequest,
     key: IdempotencyKey,
     user: Claims = Depends(require_user),
     service: UploadService = Depends(_service),
+    limiters: Limiters = Depends(_limiters),
 ) -> JSONResponse:
-    result = service.create(user.user_id, key, body)
+    # Only requests that would create a video count; a retried key is never throttled.
+    result = service.create(
+        user.user_id, key, body, before_new=lambda: limiters.create.enforce(user.user_id)
+    )
     instructions = result.instructions
     return JSONResponse(
         instructions.to_json(),

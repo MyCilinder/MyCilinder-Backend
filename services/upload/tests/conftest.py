@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+import fakeredis
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -25,6 +26,10 @@ BASE_ENV: dict[str, str] = {
     "COGNITO_USER_POOL_ID": "us-east-1_TEST",
     "COGNITO_CLIENT_ID": "test-client",
     "RAW_BUCKET": "test-raw-bucket",
+    # High by default so tests that create several uploads are not rate limited; the
+    # rate-limit tests set their own values.
+    "RATE_UPLOADS_PER_MIN": "1000",
+    "RATE_WRITES_PER_MIN": "1000",
 }
 
 
@@ -122,6 +127,7 @@ def make_api(
     verifier = CognitoVerifier(
         issuer=issuer.url, jwks_url=issuer.jwks_url, client_id=issuer.client_id
     )
+    state.setdefault("redis_client", fakeredis.FakeRedis())
     app = create_app(settings, db=db, storage=storage, verifier=verifier, **state)
     with TestClient(app) as client:
         yield Api(client=client, storage=storage, issuer=issuer, app=app)

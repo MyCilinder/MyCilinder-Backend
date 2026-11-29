@@ -3,7 +3,7 @@
 Middleware, outermost first: correlation id (and the last-resort 500), then the origin
 check. ``/healthz`` and ``/readyz`` are outside ``/api/``, so the origin check skips them.
 
-Dependencies (database, S3 storage, JWT verifier) are created in the lifespan unless a
+Dependencies (database, Redis, S3 storage, JWT verifier) are created in the lifespan unless a
 test passes them in.
 """
 
@@ -13,6 +13,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
 
+import redis
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
@@ -20,6 +21,7 @@ from app.api import health, uploads
 from app.api.health import Check
 from app.config import Settings
 from app.db import Database, create_pool
+from app.ratelimit import make_limiters, make_redis
 from app.services.plan import utcnow
 from app.services.uploads import Storage, UploadService
 from app.storage.presigner import Presigner, StorageError, make_client
@@ -38,8 +40,10 @@ def create_app(
     storage: Storage | None = None,
     verifier: Verifier | None = None,
     clock: Callable[[], datetime] = utcnow,
+    redis_client: redis.Redis | None = None,
 ) -> FastAPI:
     owned: list[Database] = []
+    owned_redis: list[redis.Redis] = []
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -56,6 +60,11 @@ def create_app(
                 jwks_url=settings.jwks_url,
                 client_id=settings.cognito_client_id,
             )
+        client = redis_client
+        if client is None:
+            client = make_redis(settings)
+            owned_redis.append(client)
+        app.state.limiters = make_limiters(client, settings)
         app.state.uploads = UploadService(database, app.state.storage, settings, clock=clock)
         app.state.readiness_checks = [Check("database", database.ping)]
         try:
@@ -63,6 +72,8 @@ def create_app(
         finally:
             for d in owned:
                 d.close()
+            for r in owned_redis:
+                r.close()
 
     app = FastAPI(
         title="MyCilinder Upload / Ingest",
