@@ -1,0 +1,45 @@
+[project]
+name = "mycilinder-libs"
+version = "0.1.0"
+description = "Shared Python helpers for MyCilinder services: typed env config and JSON logging."
+requires-python = ">=3.12"
+dependencies = [
+    "structlog>=24.4,<26",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.8",
+    "black>=24.10",
+    "mypy>=1.13",
+]
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["mycilinder*"]
+
+[tool.setuptools.package-data]
+mycilinder = ["py.typed"]
+
+[tool.black]
+line-length = 100
+target-version = ["py312"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
+ignore = ["S101"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

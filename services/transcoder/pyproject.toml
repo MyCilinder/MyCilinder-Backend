@@ -1,0 +1,71 @@
+[project]
+name = "mycilinder-transcoder"
+version = "0.1.0"
+description = "MyCilinder Transcoder worker: S3 upload events to HLS 360p/720p (ffmpeg)."
+requires-python = ">=3.12"
+dependencies = [
+    "mycilinder-libs",
+    "boto3>=1.35,<2",
+    "tenacity>=9.2,<10",
+    "structlog>=24.4,<26",
+    "opentelemetry-sdk>=1.28,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.28,<2",
+    "opentelemetry-instrumentation-botocore>=0.49b0",
+    "opentelemetry-sdk-extension-aws>=2.0,<3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.8",
+    "black>=24.10",
+    "mypy>=1.13",
+    "boto3-stubs[s3,sqs,sns]>=1.35",
+]
+
+[project.scripts]
+transcoder = "worker.__main__:main"
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["worker*"]
+
+[tool.setuptools.package-data]
+worker = ["py.typed"]
+
+[tool.black]
+line-length = 100
+target-version = ["py312"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
+# S101: asserts in tests. S603/S607: ffmpeg and ffprobe are run with argument lists, no shell.
+ignore = ["S101", "S603", "S607"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["worker", "mycilinder"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+# The shared package is installed editable in development; point mypy at the source.
+mypy_path = "../../libs/python"
+
+[[tool.mypy.overrides]]
+module = ["opentelemetry.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "ffmpeg: needs ffmpeg and ffprobe on PATH (skipped otherwise)",
+    "aws: talks to the AWS dev stack; run with `pytest -m aws` and a configured .env",
+]
+addopts = "-m 'not aws'"

@@ -9,6 +9,17 @@
 /bin/
 coverage.*
 
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+.scratch/
+
 # Editors and OS
 .idea/
 .vscode/
