@@ -1,8 +1,8 @@
 @startuml c4-level3-upload
 ' MyCilinder: C4 Level 3, Upload / Ingest API components
-' Guide for services/upload (Python, FastAPI). Component names suggest modules under app/;
-' shared pieces come from libs/python. Not final: adjust as the code takes shape.
-' Sources: Architecture §2.2 and §4.2, Interface Design §1.2 and §3.2, Data Design §1.1.
+' Matches services/upload (Python, FastAPI): component labels are the modules under app/.
+' The HTTP plumbing lives in app/web; config and JSON logging come from libs/python.
+' Sources: Architecture §2.2 and §4.2, Interface Design §1.2 and §3.2, Data Design §1.1, §3.2.
 
 !include <C4/C4_Component>
 
@@ -14,50 +14,61 @@ title MyCilinder: Upload / Ingest API components (C4 Level 3)
 Container(alb, "Internal ALB", "Application Load Balancer", "Routes /uploads and /uploads/*.")
 
 Container_Boundary(upload, "Upload / Ingest API (Python, FastAPI, ECS Fargate)") {
-    Component(middleware, "Middleware", "FastAPI, libs/python", "Origin-header check, correlation id, structlog and tracing, JWT validation, Problem Details errors.")
-    Component(health, "Health routes", "libs/python", "/healthz and /readyz.")
+    Component(middleware, "Middleware", "app/web, app/tracing.py", "Origin-header check, correlation id, structlog JSON logs, optional OpenTelemetry, JWT validation (Cognito JWKS), Problem Details errors.")
+    Component(health, "Health routes", "app/api/health.py", "/healthz (liveness) and /readyz (database ping).")
 
     Component(router, "Uploads router", "app/api/uploads.py, Pydantic", "POST /uploads (requires Idempotency-Key), POST /uploads/{videoId}/urls, POST /uploads/{videoId}/complete. Request and response models.")
 
     Component(upload_svc, "Upload service", "app/services/uploads.py", "Orchestrates: idempotency, limits, quota, video creation, URL issuing. Owner and PENDING_UPLOAD checks for the follow-up calls.")
-    Component(limits, "Limit validator", "app/services/limits.py", "BR-LIM on declared metadata: content type, size up to 1 GB, title and description length. Returns 422.")
+    Component(ratelimit, "Rate limiter", "app/ratelimit.py, redis-py", "Per-user fixed windows (SEC-09): 1 new upload/min, 20 writes/min. Fails open. 429.")
+    Component(limits, "Limit validator", "app/services/limits.py", "BR-LIM on declared metadata: content type, size up to 1 GB, duration up to 10 min. Returns 422. Title and description length are 400s from the request models.")
     Component(plan, "Upload planner", "app/services/plan.py", "Single PUT up to 100 MB; otherwise multipart with 64 MB parts. Sets the 15-min expiry.")
 
-    Component(idem_repo, "Idempotency repository", "app/repositories, psycopg 3", "upload.upload_requests: key, body hash, stored response. 409 on reuse with a different body.")
-    Component(quota_repo, "Quota repository", "app/repositories, psycopg 3", "upload.daily_quota: atomic check-and-increment per user and day. 429 when exceeded.")
-    Component(video_writer, "Video writer", "app/repositories, psycopg 3", "INSERT-only into catalog.videos with status PENDING_UPLOAD.")
-    Component(presigner, "S3 presigner", "app/storage, boto3", "Presigned PUT for raw/{videoId}/source with signed Content-Type and Content-Length; create multipart, presign parts, complete multipart.")
-    Component(config, "Config + secrets", "libs/python", "DB credentials from Secrets Manager at startup.")
+    Component(idem_repo, "Idempotency repository", "app/repositories/idempotency.py, psycopg 3", "upload.upload_requests: key, body hash, declared type and size, part count, multipart UploadId. 409 on reuse with a different body.")
+    Component(quota_repo, "Quota repository", "app/repositories/quota.py, psycopg 3", "upload.daily_quota: atomic check-and-increment per user and day. 429 when exceeded.")
+    Component(video_writer, "Video writer", "app/repositories/videos.py, psycopg 3", "INSERT-only into catalog.videos with status PENDING_UPLOAD.")
+    Component(video_reader, "Video status reader", "app/repositories/videos.py, psycopg 3", "Reads owner and status from catalog.v_video_visibility for /urls and /complete. 404, 403, 409.")
+    Component(presigner, "S3 presigner", "app/storage/presigner.py, boto3", "Presigned PUT for raw/{videoId}/source with signed Content-Type and Content-Length; create, presign parts of, complete, and abort multipart uploads.")
+    Component(config, "Config", "app/config.py, libs/python", "Settings from environment variables; fails fast listing every error. DATABASE_URL is injected from Secrets Manager by the ECS task definition.")
 }
 
 ContainerDb(proxy, "RDS Proxy", "Amazon RDS Proxy", "Read/write endpoint.")
 ContainerDb(raw, "S3 raw-videos", "Amazon S3", "Client uploads land here directly.")
+ContainerDb(redis, "ElastiCache Redis", "Redis", "Rate-limit counters rl:upload:*.")
 Container_Ext(secrets, "Secrets Manager", "AWS Secrets Manager", "Service secrets.")
+Container_Ext(cognito, "Amazon Cognito", "User pool", "JWKS for access-token validation.")
 
 Rel(alb, middleware, "HTTP requests", "HTTP")
 Rel(alb, health, "Health checks", "HTTP")
 Rel(middleware, router, "Authenticated requests")
 Rel(router, upload_svc, "Calls")
 
+Rel(router, ratelimit, "Checks the caller's limit")
 Rel(upload_svc, idem_repo, "Look up / store result")
 Rel(upload_svc, limits, "Validates request")
 Rel(upload_svc, quota_repo, "Consumes quota")
 Rel(upload_svc, video_writer, "Creates video row")
+Rel(upload_svc, video_reader, "Owner and status checks")
 Rel(upload_svc, plan, "Chooses PUT or multipart")
 Rel(upload_svc, presigner, "Issues URLs, completes multipart")
 
 Rel(idem_repo, proxy, "SQL", "PostgreSQL, TLS")
 Rel(quota_repo, proxy, "SQL", "PostgreSQL, TLS")
 Rel(video_writer, proxy, "SQL", "PostgreSQL, TLS")
-Rel(presigner, raw, "CreateMultipartUpload, CompleteMultipartUpload; signs PutObject/UploadPart", "AWS SDK, SigV4")
+Rel(video_reader, proxy, "SQL", "PostgreSQL, TLS")
+Rel(ratelimit, redis, "INCR, EXPIRE NX, PTTL", "RESP, TLS")
+Rel(middleware, cognito, "Fetches JWKS (cached)", "HTTPS")
+Rel(presigner, raw, "Create/Complete/AbortMultipartUpload; signs PutObject/UploadPart", "AWS SDK, SigV4")
 Rel(health, proxy, "Ping", "PostgreSQL, TLS")
-Rel(config, secrets, "Reads at startup", "HTTPS")
+Rel(secrets, config, "Injected as env vars by ECS at task start")
 
 note right of upload_svc
   For POST /uploads, the idempotency record, the
   quota increment, and the video row are written in
   one transaction, so a retry with the same key never
-  double-counts quota.
+  double-counts quota. For multipart, the S3 upload is
+  created before that transaction and aborted if it
+  does not commit.
 end note
 
 @enduml

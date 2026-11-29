@@ -19,7 +19,7 @@ One Aurora PostgreSQL Serverless v2 cluster holds one database with **one schema
 | Schema | Owner (writer) | Tables | Views exposed to other services |
 |--------|----------------|--------|--------------------------------|
 | `auth` | Auth facade | `users` | `auth.v_user_public` (id, display name) to Catalog and Interactions |
-| `catalog` | Catalog | `videos` | `catalog.v_video_visibility` (id, owner, status) to Interactions |
+| `catalog` | Catalog | `videos` | `catalog.v_video_visibility` (id, owner, status) to Interactions and Upload / Ingest |
 | `interactions` | Interactions | `comments`, `likes`, `video_stats`, `reports` | `interactions.v_video_stats` to Catalog |
 | `upload` | Upload / Ingest | `upload_requests`, `daily_quota` | none |
 | `audit` | shared, append-only | `audit_log` | none (operators query it directly) |
@@ -75,6 +75,10 @@ erDiagram
     uuid user_id "users.id"
     uuid video_id UK "videos.id"
     text idempotency_key
+    text request_hash "SHA-256 of the request body"
+    text content_type "declared"
+    bigint size_bytes "declared"
+    int part_count "null for single PUT"
     text multipart_upload_id "null for single PUT"
     timestamptz created_at
   }
@@ -143,7 +147,7 @@ All identifiers are UUIDs (they appear in permalinks such as `/watch/{videoId}`)
   - `(owner_id, created_at DESC, id)` for the creator studio and creator pages (FR-CR-01, FR-BR-07);
   - partial `(status, updated_at) WHERE status IN ('PENDING_UPLOAD', 'PROCESSING', 'DELETED')` for background jobs.
 
-**`upload.upload_requests`.** One row per upload, holding the client's `Idempotency-Key` (REL-15) and, for multipart uploads, the S3 `UploadId`. `UNIQUE (user_id, idempotency_key)`: a retried request returns the existing `videoId` and does not consume quota.
+**`upload.upload_requests`.** One row per upload, holding the client's `Idempotency-Key` (REL-15) and, for multipart uploads, the S3 `UploadId`. `UNIQUE (user_id, idempotency_key)`: a retried request returns the existing `videoId` and does not consume quota. `request_hash` (SHA-256 hex of the canonical request body) detects a key reused with a different body (`409`). `content_type`, `size_bytes`, and `part_count` are kept here because Upload / Ingest cannot read `catalog.videos`; they are needed to re-sign URLs and to bound the part numbers of `/urls` and `/complete`. A `CHECK` requires `part_count` whenever `multipart_upload_id` is set (migration `upload/000002`).
 
 **`upload.daily_quota`.** Upload count per user per **UTC calendar day** (BR-LIM: 5). The check and the increment are one atomic statement, so concurrent requests cannot exceed the limit:
 `INSERT … ON CONFLICT (user_id, day) DO UPDATE SET uploads = daily_quota.uploads + 1 WHERE daily_quota.uploads < 5 RETURNING uploads`. No row returned means the quota is exhausted.
@@ -273,12 +277,12 @@ ElastiCache Redis holds two kinds of keys with different durability needs. The e
 | `stats:delta:{id}` | Interactions | Increments not yet flushed | None | Cleared by the flusher |
 | `stats:dirty` | Interactions | Set of video ids with pending deltas | None | Cleared by the flusher |
 | `view:{videoId}:{viewerId}` | Interactions | View deduplication marker (BR-VIEW) | 30 min | Expiry only |
-| `rl:{userId}:{class}:{minute}` | All API services | Per-user request count (SEC-09) | 60 s | Expiry only |
+| `rl:{class}:{key}` | All API services | Fixed-window request count (SEC-09), for example `rl:upload:create:{userId}` and `rl:upload:write:{userId}` (Upload), `rl:login:ip:{ip}` (Auth) | Window length (60 s for Upload) | Expiry only |
 
 - **Stampede protection:** Catalog collapses concurrent misses for the same key into one database query per task.
 - **Counter flush:** every 5 seconds the flusher takes up to a batch of ids from `stats:dirty`, reads and resets their deltas atomically (Lua script), and applies them with one batched `UPDATE` to `video_stats`. It runs under a transaction-level PostgreSQL advisory lock, so only one task flushes at a time (Architecture §4.2).
 - **Reconciliation:** every hour, like and comment counts are recomputed from `likes` and visible `comments` rows and written to `video_stats` (BR-07). Views have no source rows; a lost flush loses at most 5 seconds of views.
-- **Redis unavailable:** Catalog reads from Aurora. Interactions serves counts from `video_stats`, keeps deltas in a bounded in-memory buffer that it flushes directly to Aurora, counts views without deduplication, and skips the per-user rate limit (the WAF per-IP limit still applies). REL-12 describes the expected behavior.
+- **Redis unavailable:** Catalog reads from Aurora. Interactions serves counts from `video_stats`, keeps deltas in a bounded in-memory buffer that it flushes directly to Aurora, counts views without deduplication, and skips the per-user rate limit (the WAF per-IP limit still applies). Upload / Ingest also skips its per-user rate limit (fail open); the daily quota in Aurora still applies. REL-12 describes the expected behavior.
 
 ### 3.3 Object storage
 
