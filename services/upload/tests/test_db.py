@@ -10,6 +10,12 @@ from fastapi.testclient import TestClient
 from app.db import Database
 from app.main import create_app
 from tests.conftest import make_settings
+from tests.fakes import FakeStorage
+
+
+class _NoVerifier:
+    def verify(self, token: str) -> Any:
+        raise AssertionError("not used")
 
 
 class _FakeDB(Database):
@@ -33,7 +39,9 @@ class _FakeDB(Database):
 def test_readyz_follows_database() -> None:
     for healthy, code in ((True, 200), (False, 503)):
         db = _FakeDB(healthy=healthy)
-        with TestClient(create_app(make_settings(), db=db)) as client:
+        with TestClient(
+            create_app(make_settings(), db=db, storage=FakeStorage(), verifier=_NoVerifier())
+        ) as client:
             r = client.get("/readyz")
         assert r.status_code == code
         assert r.json()["checks"] == {"database": "ok" if healthy else "fail"}
@@ -58,7 +66,11 @@ def test_app_owns_and_closes_its_pool() -> None:
 
     if not _reachable(TEST_DATABASE_URL):
         pytest.skip("Compose Postgres not reachable")
-    app = create_app(make_settings({"DATABASE_URL": TEST_DATABASE_URL}))
+    app = create_app(
+        make_settings({"DATABASE_URL": TEST_DATABASE_URL}),
+        storage=FakeStorage(),
+        verifier=_NoVerifier(),
+    )
     with TestClient(app) as client:
         # The pool opens in the background; readiness turns ok once connected.
         for _ in range(50):

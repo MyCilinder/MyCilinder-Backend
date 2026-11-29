@@ -167,3 +167,18 @@ def test_abort_is_best_effort(settings: Settings) -> None:
     with Stubber(client) as stub:
         stub.add_client_error("abort_multipart_upload", "NoSuchUpload", http_status_code=404)
         Presigner(client, settings).abort_multipart(VID, "mpu")
+
+
+def test_presign_without_credentials_is_storage_error(settings: Settings) -> None:
+    from botocore.exceptions import NoCredentialsError
+
+    client = _client()
+
+    def fail(*args: Any, **kwargs: Any) -> str:
+        raise NoCredentialsError()
+
+    client.generate_presigned_url = fail
+    with pytest.raises(StorageError):
+        Presigner(client, settings).presign_put(VID, "video/mp4", 10)
+    with pytest.raises(StorageError):
+        Presigner(client, settings).presign_parts(VID, "mpu", [1])

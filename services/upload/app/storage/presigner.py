@@ -82,16 +82,14 @@ class Presigner:
         return f"{self._prefix}/{video_id}/source"
 
     def presign_put(self, video_id: uuid.UUID, content_type: str, size_bytes: int) -> str:
-        return self._s3.generate_presigned_url(
+        return self._presign(
             "put_object",
-            Params={
+            {
                 "Bucket": self._bucket,
                 "Key": self.key(video_id),
                 "ContentType": content_type,
                 "ContentLength": size_bytes,
             },
-            ExpiresIn=self._ttl,
-            HttpMethod="PUT",
         )
 
     def presign_parts(
@@ -101,20 +99,22 @@ class Presigner:
         return [
             (
                 n,
-                self._s3.generate_presigned_url(
+                self._presign(
                     "upload_part",
-                    Params={
-                        "Bucket": self._bucket,
-                        "Key": key,
-                        "UploadId": upload_id,
-                        "PartNumber": n,
-                    },
-                    ExpiresIn=self._ttl,
-                    HttpMethod="PUT",
+                    {"Bucket": self._bucket, "Key": key, "UploadId": upload_id, "PartNumber": n},
                 ),
             )
             for n in part_numbers
         ]
+
+    def _presign(self, operation: str, params: dict[str, Any]) -> str:
+        """Signing is local, but it needs credentials; without them it is a 503."""
+        try:
+            return self._s3.generate_presigned_url(
+                operation, Params=params, ExpiresIn=self._ttl, HttpMethod="PUT"
+            )
+        except (ClientError, BotoCoreError) as exc:
+            raise StorageError(f"presign {operation}: {_describe(exc)}") from exc
 
     def create_multipart(self, video_id: uuid.UUID, content_type: str) -> str:
         try:

@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator, Mapping
+import uuid
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
+from typing import Any
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.db import Database, create_pool
+from app.main import create_app
+from app.web.auth import CognitoVerifier
 from mycilinder.config import Loader
+from tests.fakes import FakeStorage, Issuer
 
 BASE_ENV: dict[str, str] = {
     "ORIGIN_VERIFY_ENABLED": "false",
@@ -64,6 +72,91 @@ def admin_url() -> str:
     if not _reachable(TEST_ADMIN_DATABASE_URL):
         pytest.skip("Compose Postgres admin connection not reachable")
     return TEST_ADMIN_DATABASE_URL
+
+
+@pytest.fixture(scope="session")
+def issuer() -> Iterator[Issuer]:
+    iss = Issuer()
+    yield iss
+    iss.close()
+
+
+class NoDatabase(Database):
+    """For tests that must be answered before any database access."""
+
+    def __init__(self) -> None:
+        pass
+
+    def transaction(self) -> Any:
+        raise AssertionError("database must not be used")
+
+    def ping(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+@dataclass
+class Api:
+    client: TestClient
+    storage: FakeStorage
+    issuer: Issuer
+    app: FastAPI
+
+    def headers(self, user: uuid.UUID, key: str | None = None, **extra: str) -> dict[str, str]:
+        out = {"Authorization": f"Bearer {self.issuer.token(user)}", **extra}
+        if key is not None:
+            out["Idempotency-Key"] = key
+        return out
+
+
+def make_api(
+    issuer: Issuer,
+    db: Database,
+    overrides: Mapping[str, str] | None = None,
+    **state: Any,
+) -> Iterator[Api]:
+    storage = FakeStorage()
+    settings = make_settings({"COGNITO_ISSUER": issuer.url, **(overrides or {})})
+    verifier = CognitoVerifier(
+        issuer=issuer.url, jwks_url=issuer.jwks_url, client_id=issuer.client_id
+    )
+    app = create_app(settings, db=db, storage=storage, verifier=verifier, **state)
+    with TestClient(app) as client:
+        yield Api(client=client, storage=storage, issuer=issuer, app=app)
+
+
+@pytest.fixture
+def offline_api(issuer: Issuer) -> Iterator[Api]:
+    """No database: for requests rejected before any query (401, 400, 422)."""
+    yield from make_api(issuer, NoDatabase())
+
+
+@pytest.fixture
+def users(admin_url: str) -> Iterator[Callable[[], uuid.UUID]]:
+    """Random user ids whose upload rows and videos are removed afterwards."""
+    created: list[uuid.UUID] = []
+
+    def new() -> uuid.UUID:
+        u = uuid.uuid4()
+        created.append(u)
+        return u
+
+    yield new
+    import psycopg
+
+    with psycopg.connect(admin_url) as conn:
+        for u in created:
+            conn.execute("DELETE FROM upload.upload_requests WHERE user_id = %s", (u,))
+            conn.execute("DELETE FROM upload.daily_quota WHERE user_id = %s", (u,))
+            conn.execute("DELETE FROM catalog.videos WHERE owner_id = %s", (u,))
+
+
+@pytest.fixture
+def api(issuer: Issuer, database: Database, users: Callable[[], uuid.UUID]) -> Iterator[Api]:
+    """Real Compose Postgres, fake S3. Tests using it are marked ``db``."""
+    yield from make_api(issuer, database)
 
 
 @pytest.fixture

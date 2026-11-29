@@ -3,8 +3,8 @@
 Middleware, outermost first: correlation id (and the last-resort 500), then the origin
 check. ``/healthz`` and ``/readyz`` are outside ``/api/``, so the origin check skips them.
 
-Dependencies (database, and later Redis, S3 and the JWT verifier) are created in the
-lifespan unless a test passes them in.
+Dependencies (database, S3 storage, JWT verifier) are created in the lifespan unless a
+test passes them in.
 """
 
 from __future__ import annotations
@@ -12,18 +12,30 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
-from app.api import health
+from app.api import health, uploads
 from app.api.health import Check
 from app.config import Settings
 from app.db import Database, create_pool
+from app.services.uploads import Storage, UploadService
+from app.storage.presigner import Presigner, StorageError, make_client
 from app.web import problem
+from app.web.auth import CognitoVerifier, Verifier
 from app.web.correlation import CorrelationMiddleware
 from app.web.origin import OriginVerifyMiddleware
+from app.web.problem import ProblemType, problem_response
+from mycilinder import logging as log
 
 
-def create_app(settings: Settings, *, db: Database | None = None) -> FastAPI:
+def create_app(
+    settings: Settings,
+    *,
+    db: Database | None = None,
+    storage: Storage | None = None,
+    verifier: Verifier | None = None,
+) -> FastAPI:
     owned: list[Database] = []
 
     @asynccontextmanager
@@ -33,6 +45,15 @@ def create_app(settings: Settings, *, db: Database | None = None) -> FastAPI:
             database = Database(create_pool(settings))
             owned.append(database)
             app.state.db = database
+        if app.state.storage is None:
+            app.state.storage = Presigner(make_client(settings), settings)
+        if app.state.verifier is None:
+            app.state.verifier = CognitoVerifier(
+                issuer=settings.issuer,
+                jwks_url=settings.jwks_url,
+                client_id=settings.cognito_client_id,
+            )
+        app.state.uploads = UploadService(database, app.state.storage, settings)
         app.state.readiness_checks = [Check("database", database.ping)]
         try:
             yield
@@ -49,11 +70,26 @@ def create_app(settings: Settings, *, db: Database | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.db = db
+    app.state.storage = storage
+    app.state.verifier = verifier
     app.state.readiness_checks = []
     app.state.readiness_timeout = 2.0
 
     problem.install(app)
+
+    @app.exception_handler(StorageError)
+    async def _storage_error(request: Request, exc: StorageError) -> JSONResponse:
+        log.get_logger("storage").warning("s3 unavailable", error=str(exc))
+        return problem_response(
+            request.url.path,
+            503,
+            ProblemType.UNAVAILABLE,
+            "object storage is temporarily unavailable",
+            headers={"Retry-After": "5"},
+        )
+
     app.include_router(health.router)
+    app.include_router(uploads.router)
 
     # add_middleware wraps: the last one added is the outermost.
     app.add_middleware(
