@@ -59,7 +59,7 @@ The component diagrams are a guide for the code structure, not a fixed design. C
 The HTTP services share the same layering: router and middleware, then handlers, then services with the business rules, then repositories and AWS adapters. The design rules show up as components:
 - **Catalog:** a single *Video lifecycle* component is the only code that changes `videos.status` (§2.3).
 - **Interactions:** a *Video guard* reads `catalog.v_video_visibility` before any write.
-- **Upload / Ingest:** a *Video writer* holds the `INSERT`-only grant on `catalog.videos`.
+- **Upload / Ingest:** a *Video writer* holds the `INSERT`-only grant on `catalog.videos`; a *Video status reader* reads `catalog.v_video_visibility` before re-signing URLs or completing a multipart upload.
 - **Transcoder:** no component talks to the database.
 
 ### 2.1 Request routing
@@ -171,12 +171,12 @@ Platform choices are in README §6.3. Region `us-east-1` and ffmpeg on Fargate S
 |---------|-------------------------------------------|-----------------------------------------------|
 | HTTP server and routing | `net/http` with `go-chi/chi` | FastAPI on `uvicorn` (Upload only; the Transcoder has no HTTP API) |
 | PostgreSQL (through RDS Proxy) | `jackc/pgx` (with `pgxpool`), query mode `QueryExecModeExec` so no named prepared statements are created | `psycopg` 3 with `psycopg_pool`, `prepare_threshold=None` (Upload only) |
-| Redis | `redis/go-redis` | not used |
+| Redis | `redis/go-redis` | `redis` (redis-py), Upload only: per-user rate limits |
 | AWS | AWS SDK for Go v2 | `boto3` |
 | JWT validation (Cognito JWKS) | `lestrrat-go/jwx` | `PyJWT` with its JWKS client |
 | Logging | `log/slog` with the JSON handler | `structlog` with JSON output |
 | Tracing | OpenTelemetry Go SDK with `otelhttp`, exported to X-Ray through the collector sidecar | OpenTelemetry Python SDK with FastAPI and botocore instrumentation, same exporter |
-| Retries and circuit breaker | `cenkalti/backoff` and `sony/gobreaker` | `tenacity` and `pybreaker` |
+| Retries and circuit breaker | `cenkalti/backoff` and `sony/gobreaker` | `tenacity` and `pybreaker`; Upload uses botocore's standard retry mode for S3 and returns `503` when retries are exhausted |
 | Schema migrations | `golang-migrate` (plain SQL files, also used for the `upload` schema) | `golang-migrate` |
 | Lint and format (MAINT-10) | `gofmt`, `golangci-lint` | `ruff`, `black`, `mypy` |
 | Tests | `go test` | `pytest` |
@@ -204,7 +204,7 @@ Responsibilities per service are in README §3.2 and the FR areas below. This ta
 | **Auth facade** | Go | `users` (profile keyed by Cognito `sub`) | FR-AUTH | none |
 | **Catalog / Metadata** | Go | `videos`, except the initial insert | FR-PB (except views), FR-BR, FR-CR, FR-MOD-04 (videos) | `users`, `video_stats` |
 | **Interactions** | Go | `comments`, `likes`, `video_stats`, `reports` | FR-IN, FR-PB-04, FR-MOD-01..03, FR-MOD-04 (comments) | `videos` (existence, visibility) |
-| **Upload / Ingest** | Python | `upload_requests`, `daily_quota`; inserts the initial `videos` row | FR-UP | none |
+| **Upload / Ingest** | Python | `upload_requests`, `daily_quota`; inserts the initial `videos` row | FR-UP | `videos` (owner, status) through `v_video_visibility` |
 | **Transcoder** | Python + ffmpeg | nothing; no database access | FR-TR | S3, SQS |
 
 ### 4.2 Design detail per service
@@ -226,6 +226,10 @@ Responsibilities per service are in README §3.2 and the FR areas below. This ta
 **Upload / Ingest.**
 - Files up to 100 MB get one presigned PUT that signs `Content-Type` and `Content-Length` for the key `raw/{videoId}/source`. Larger files use multipart with one presigned URL per 64 MB part. All URLs expire in 15 minutes, and the declared size is checked against the 1 GB cap. A bucket lifecycle rule aborts incomplete multipart uploads after 1 day.
 - The declared metadata is not trusted: the worker re-verifies the real file (FR-UP-07, SEC-08).
+- *Idempotency and quota:* for a new `POST /uploads`, the `upload_requests` row, the `daily_quota` increment, and the `videos` row are written in one transaction. For multipart, `CreateMultipartUpload` runs before that transaction (no connection is held during the S3 call) and is aborted if the transaction does not commit. A repeated key with the same body (SHA-256 of the canonical body) returns the original `videoId` with fresh URLs and consumes no quota; with a different body it returns `409`. Once the video has left `PENDING_UPLOAD`, a repeated key also returns `409`, so a client cannot get URLs that would overwrite a file already in the pipeline (BR-05).
+- *Follow-up calls:* `POST /uploads/{videoId}/urls` and `/complete` read the owner and status from `catalog.v_video_visibility`: unknown video `404`, another owner `403`, not `PENDING_UPLOAD` `409`. Upload never changes the status; S3 `ObjectCreated` and Catalog do (§2.3).
+- *Rate limits:* per user in Redis (SEC-09, F3): one new upload per minute (replays do not count) and 20 writes per minute for `/urls` and `/complete`. If Redis is unreachable the limiter fails open; the daily quota in Aurora still applies.
+- *Failures:* an unreachable database, an exhausted pool, or S3 errors after retries return `503` with `Retry-After` (Interface Design §1.1). `/readyz` checks only the database.
 
 **Transcoder.**
 - *Polling:* derives `videoId` from the object key. The queue's visibility timeout is 5 minutes, and the worker extends it every minute while working, so a crashed worker's message reappears within 5 minutes.
@@ -253,7 +257,7 @@ Responsibilities per service are in README §3.2 and the FR areas below. This ta
 | Auth facade | Its secrets. The Cognito operations it uses are authorized by the app client secret and user tokens, not IAM. |
 | Catalog | Receive and delete on `video-status-queue`; `ListBucket` and `DeleteObject` on `hls-output` (cleanup); its secrets, including the CloudFront signing key |
 | Interactions | Its secrets |
-| Upload / Ingest | `PutObject` and multipart actions on `raw-videos`; its secrets |
+| Upload / Ingest | `s3:PutObject` (also covers creating, uploading parts of, and completing a multipart upload) and `s3:AbortMultipartUpload` on `raw-videos/raw/*`; its secrets |
 | Transcoder | `GetObject` on `raw-videos`; `PutObject` on `hls-output`; receive, delete, and change visibility on `transcode-queue`; publish to `video-events`. No database. |
 
 All tasks may also write traces to X-Ray through the collector sidecar. Each service uses its own PostgreSQL role with grants only on its own schema plus the read-only views (Data Design §1.1). The role's credentials are a Secrets Manager secret that both the service and RDS Proxy can read; the proxy has its own IAM role limited to those secrets, and it requires TLS from clients. Security groups chain VPC Link → ALB → services → RDS Proxy → Aurora, and services → Redis, with no other ingress. Aurora accepts connections only from the proxy's security group.
