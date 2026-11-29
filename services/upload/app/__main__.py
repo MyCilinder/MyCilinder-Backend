@@ -8,6 +8,7 @@ import sys
 
 import uvicorn
 
+from app import tracing
 from app.config import Settings
 from app.main import create_app
 from mycilinder import logging as log
@@ -22,6 +23,16 @@ def main() -> int:
         log.get_logger().error("invalid configuration", errors=exc.errors)
         return 2
     log.configure("upload", settings.log_level)
+    if tracing.setup():
+        log.get_logger().info("tracing enabled")
+    try:
+        _serve(settings)
+    finally:
+        tracing.shutdown()
+    return 0
+
+
+def _serve(settings: Settings) -> None:
     uvicorn.run(
         create_app(settings),
         host="0.0.0.0",  # noqa: S104 - inside the container, behind the ALB
@@ -32,7 +43,6 @@ def main() -> int:
         forwarded_allow_ips="*",
         timeout_graceful_shutdown=20,
     )
-    return 0
 
 
 if __name__ == "__main__":

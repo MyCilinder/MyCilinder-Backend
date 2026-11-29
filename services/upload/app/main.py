@@ -13,10 +13,12 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
 
+import psycopg
 import redis
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from app import tracing
 from app.api import health, uploads
 from app.api.health import Check
 from app.config import Settings
@@ -102,6 +104,22 @@ def create_app(
             headers={"Retry-After": "5"},
         )
 
+    # Database unreachable, pool exhausted for DB_POOL_TIMEOUT (RDS Proxy borrow timeout,
+    # Architecture §4.3), statement timeout, or a connection dropped mid-request. All are
+    # psycopg OperationalError (PoolTimeout included) or InterfaceError. A failed
+    # transaction has been rolled back, so the client can retry the same request.
+    @app.exception_handler(psycopg.OperationalError)
+    @app.exception_handler(psycopg.InterfaceError)
+    async def _database_error(request: Request, exc: psycopg.Error) -> JSONResponse:
+        log.get_logger("db").warning("database unavailable", error=type(exc).__name__)
+        return problem_response(
+            request.url.path,
+            503,
+            ProblemType.UNAVAILABLE,
+            "the database is temporarily unavailable",
+            headers={"Retry-After": "5"},
+        )
+
     app.include_router(health.router)
     app.include_router(uploads.router)
 
@@ -112,4 +130,6 @@ def create_app(
         secret=settings.origin_verify_secret,
     )
     app.add_middleware(CorrelationMiddleware)
+    # Outermost when enabled, so the request span covers the correlation middleware.
+    tracing.instrument_app(app)
     return app

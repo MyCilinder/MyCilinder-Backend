@@ -14,6 +14,7 @@ import uuid
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app import tracing
 from app.web.problem import ProblemType, correlation_id, problem_response
 from mycilinder import logging as log
 
@@ -40,6 +41,7 @@ class CorrelationMiddleware:
         incoming = Headers(scope=scope).get(HEADER)
         cid = incoming if incoming and valid_correlation_id(incoming) else str(uuid.uuid4())
         token = correlation_id.set(cid)
+        tracing.annotate(correlation_id=cid)
         started = False
         status = 500
 
