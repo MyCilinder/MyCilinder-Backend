@@ -11,6 +11,7 @@ connection is held during the S3 call) and is aborted if the transaction does no
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import uuid
 from collections.abc import Callable, Sequence
@@ -26,8 +27,15 @@ from app.repositories.idempotency import UploadRequest
 from app.repositories.videos import PENDING_UPLOAD, NewVideo
 from app.services import limits
 from app.services.plan import Method, UploadPlan, expires_at, plan_upload, utcnow
-from app.storage.presigner import CompletedPart
+from app.storage.presigner import CompletedPart, InvalidPartsError, UploadNotFoundError
 from app.web.problem import FieldError, ProblemError, ProblemType, retry_after
+
+# S3 CompleteMultipartUpload error codes to the contract's rule ids.
+_S3_PART_RULES = {
+    "InvalidPart": "invalid-part",
+    "InvalidPartOrder": "part-order",
+    "EntityTooSmall": "part-too-small",
+}
 
 
 class Storage(Protocol):
@@ -246,6 +254,45 @@ class UploadService:
         plan = plan_upload(req.size_bytes, self._settings)
         numbers = sorted(part_numbers) if part_numbers else None
         return self._instructions(req, plan, self._clock(), numbers)
+
+    # -- POST /uploads/{videoId}/complete --------------------------------------------
+
+    def complete(
+        self, user_id: uuid.UUID, video_id: uuid.UUID, parts: Sequence[CompletedPart]
+    ) -> None:
+        """Completes a multipart upload (FR-UP-05). S3 then emits ``ObjectCreated`` and the
+        transcode job is queued; the status stays ``PENDING_UPLOAD`` until the worker
+        starts (``UPLOADED`` is transient, FR-UP-06).
+
+        400 when the part list is out of order, out of range, or rejected by S3 (missing
+        part, wrong ETag, non-final part under 5 MiB); 409 when the video is not a
+        multipart upload, is no longer ``PENDING_UPLOAD``, or S3 no longer knows the
+        upload (already completed, aborted, or expired).
+        """
+        req = self._pending_upload_of(user_id, video_id)
+        if not req.is_multipart or req.multipart_upload_id is None:
+            raise ProblemError(409, ProblemType.CONFLICT, "Video is not a multipart upload.")
+        assert req.part_count is not None
+        numbers = [p.part_number for p in parts]
+        if any(b <= a for a, b in itertools.pairwise(numbers)):
+            raise _bad_parts("parts must be in strictly ascending partNumber order")
+        if numbers[-1] > req.part_count:
+            raise _bad_parts(f"this upload has {req.part_count} parts")
+        try:
+            self._storage.complete_multipart(video_id, req.multipart_upload_id, parts)
+        except InvalidPartsError as exc:
+            raise ProblemError(
+                400,
+                ProblemType.VALIDATION_ERROR,
+                f"S3 rejected the part list: {exc.code}",
+                errors=[FieldError(rule=_S3_PART_RULES.get(exc.code, "parts"), field="parts")],
+            ) from exc
+        except UploadNotFoundError as exc:
+            raise ProblemError(
+                409,
+                ProblemType.CONFLICT,
+                "The multipart upload is no longer open (completed, aborted or expired).",
+            ) from exc
 
     def _pending_upload_of(self, user_id: uuid.UUID, video_id: uuid.UUID) -> UploadRequest:
         """The upload of a video the caller owns and that is still ``PENDING_UPLOAD``.

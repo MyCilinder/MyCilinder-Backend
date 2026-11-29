@@ -9,12 +9,13 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Path, Request
+from fastapi import APIRouter, Depends, Header, Path, Request, Response
 from fastapi.responses import JSONResponse
 
-from app.api.models import CreateUploadRequest, RefreshUploadUrlsRequest
+from app.api.models import CompleteMultipartRequest, CreateUploadRequest, RefreshUploadUrlsRequest
 from app.ratelimit import Limiters
 from app.services.uploads import UploadService
+from app.storage.presigner import CompletedPart
 from app.web.auth import Claims, require_user
 
 router = APIRouter(prefix="/api/v1/uploads")
@@ -69,3 +70,20 @@ def refresh_upload_urls(
     parts = body.part_numbers if body else None
     instructions = service.refresh_urls(user.user_id, video_id, parts)
     return JSONResponse(instructions.to_json(), headers=NO_STORE)
+
+
+@router.post("/{videoId}/complete", status_code=204)
+def complete_multipart_upload(
+    video_id: VideoId,
+    body: CompleteMultipartRequest,
+    user: Claims = Depends(require_user),
+    service: UploadService = Depends(_service),
+    limiters: Limiters = Depends(_limiters),
+) -> Response:
+    limiters.write.enforce(user.user_id)
+    service.complete(
+        user.user_id,
+        video_id,
+        [CompletedPart(p.part_number, p.e_tag) for p in body.parts],
+    )
+    return Response(status_code=204, headers=NO_STORE)
