@@ -209,6 +209,44 @@ services:
       redis:
         condition: service_healthy
 
+  # Upload / Ingest API (Python). Settings come from services/upload/.env (copy
+  # .env.example); the database and Redis addresses below override the 127.0.0.1 values
+  # in that file. Uses the AWS dev stack (raw bucket) through your local profile; on ECS
+  # the same image uses the task role. Hardened like ECS: read-only root filesystem.
+  upload:
+    build:
+      context: ../..
+      dockerfile: services/upload/Dockerfile
+    env_file:
+      - path: ../../services/upload/.env
+        required: false
+    # Host user, so the container can read the mounted ~/.aws files (usually mode 600).
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    environment:
+      DATABASE_URL: postgres://upload_svc:upload_svc_local@postgres:5432/mycilinder?sslmode=disable
+      REDIS_ADDR: redis:6379
+      AWS_CONFIG_FILE: /aws/config
+      AWS_SHARED_CREDENTIALS_FILE: /aws/credentials
+    volumes:
+      - ${HOME}/.aws:/aws:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    # Direct access for debugging. Clients use the gateway on :8000.
+    ports:
+      - "${UPLOAD_PORT:-8002}:8000"
+    depends_on:
+      migrate-upload:
+        condition: service_completed_successfully
+      # Grants on catalog.videos (INSERT) and catalog.v_video_visibility (SELECT).
+      migrate-catalog:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
   # Transcoder worker (Python + ffmpeg). Off by default: it consumes the SHARED dev
   # transcode-queue, so start it on purpose:
   #
@@ -263,6 +301,8 @@ services:
       auth:
         condition: service_started
       catalog:
+        condition: service_started
+      upload:
         condition: service_started
 
 volumes:
