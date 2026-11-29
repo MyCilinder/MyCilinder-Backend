@@ -8,8 +8,7 @@ jobs.
 
 Design references: Architecture §2.3 and §4.2, Interface Design §1.2, §1.3 and §2.1, Data
 Design §1.3, §2 and §3, and the component diagram
-[`c4-level3-catalog`](../../docs/diagrams/c4-level3-catalog.puml). The implementation plan
-is [`CATALOG_SERVICE_PLAN.md`](../../CATALOG_SERVICE_PLAN.md).
+[`c4-level3-catalog`](../../docs/diagrams/c4-level3-catalog.puml).
 
 ## Endpoints
 
@@ -159,31 +158,37 @@ docker compose -f deploy/local/docker-compose.yml exec -T postgres \
 docker compose -f deploy/local/docker-compose.yml up seed
 ```
 
-It creates 6 users, 30 videos in every status with Spanish titles, counters, likes, and
-comments. Ids follow a fixed pattern, `5eed1000-0000-4000-8000-0000000000NN`:
+It creates 6 users and 15 videos with Spanish titles, counters, likes, and comments. Only
+videos 01 and 02 are `READY`, because only they have media in the dev bucket (see below):
+the feed lists every `READY` row, and playback of one without files answers 403. Ids
+follow a fixed pattern, `5eed1000-0000-4000-8000-0000000000NN`:
 
 | `NN` | Status | Used for |
 |------|--------|----------|
-| 01–14 | `READY` | Feed, search, detail. 01 and 02 get real media from `seed-media.sh` |
+| 01, 02 | `READY` | Feed, search, detail, playback. Real media from `seed-media.sh` |
 | 15 | `HIDDEN` | Moderation |
 | 16, 17 | `DELETED` 8 days ago | Output cleanup |
 | 18 | `PENDING_UPLOAD`, 30 h old | Expiry job |
 | 19 | `PROCESSING`, 3 h old | Stuck-processing sweep |
 | 20 | `FAILED` | Owner view with `failureReason` |
-| 21–28 | Mixed | Owned by your test user (`SEED_OWNER_SUB`) |
+| 24–28 | Mixed, none `READY` | Owned by your test user (`SEED_OWNER_SUB`) |
 | 29 | `EXPIRED` | Final status |
 | 30 | `PENDING_UPLOAD`, fresh | Status-event demo |
 
-Set `SEED_OWNER_SUB` in `.env` to your Cognito test user's `sub` to own videos 21–28. If it
+Set `SEED_OWNER_SUB` in `.env` to your Cognito test user's `sub` to own videos 24–28. If it
 is empty they belong to a placeholder user; setting it later and running `up seed` again
 moves them to you.
 
-Upload test media for videos 01 and 02 (uses `ffmpeg`, or Docker if `ffmpeg` is not
+Upload the test media for videos 01 and 02 (uses `ffmpeg`, or Docker if `ffmpeg` is not
 installed):
 
 ```sh
 services/catalog/scripts/seed-media.sh
 ```
+
+To add another `READY` video to the seed, run the script for its id first
+(`seed-media.sh <id>`), then add its row. Rows `HIDDEN` (15, 27) have no files either: an
+operator restore of one makes it `READY` and playable only after the same upload.
 
 ### Walkthrough with curl
 
@@ -192,9 +197,9 @@ B=http://127.0.0.1:8000/api/v1
 V=5eed1000-0000-4000-8000-000000000001
 
 # Browse
-curl -s "$B/feed?limit=5" | jq '.items[].title, .nextCursor'
-curl -s "$B/feed?limit=5&cursor=$(curl -s "$B/feed?limit=5" | jq -r .nextCursor)" | jq '.items[].title'
-curl -s "$B/feed?sort=most_viewed&limit=3" | jq '.items[] | {title, viewCount}'
+curl -s "$B/feed?limit=1" | jq '.items[].title, .nextCursor'
+curl -s "$B/feed?limit=1&cursor=$(curl -s "$B/feed?limit=1" | jq -r .nextCursor)" | jq '.items[].title'
+curl -s "$B/feed?sort=most_viewed&limit=2" | jq '.items[] | {title, viewCount}'
 curl -s "$B/search?q=recorridos%20campus" | jq '.items[].title'
 curl -s "$B/creators/5eed0000-0000-4000-8000-000000000005/videos" | jq '.items[].title'
 
@@ -218,10 +223,10 @@ OP=…   # a user in the operators group
 
 curl -s "$B/me/videos" -H "Authorization: Bearer $AT" | jq '.items[] | {title, status, failureReason}'
 curl -s "$B/videos/5eed1000-0000-4000-8000-000000000026" -H "Authorization: Bearer $AT" | jq '{status, failureReason}'
-curl -s -X PATCH "$B/videos/5eed1000-0000-4000-8000-000000000021" -H "Authorization: Bearer $AT" \
-  -d '{"title":"Mi primer video (editado)"}' | jq .title
-curl -i -X DELETE "$B/videos/5eed1000-0000-4000-8000-000000000023" -H "Authorization: Bearer $AT"   # 204
-curl -s -o /dev/null -w '%{http_code}\n' "$B/videos/5eed1000-0000-4000-8000-000000000023"            # 404
+curl -s -X PATCH "$B/videos/5eed1000-0000-4000-8000-000000000026" -H "Authorization: Bearer $AT" \
+  -d '{"title":"Video con error (editado)"}' | jq .title
+curl -i -X DELETE "$B/videos/5eed1000-0000-4000-8000-000000000027" -H "Authorization: Bearer $AT"   # 204
+curl -s -o /dev/null -w '%{http_code}\n' "$B/videos/5eed1000-0000-4000-8000-000000000027" -H "Authorization: Bearer $AT"   # 404
 
 curl -i -X POST "$B/ops/videos/$V/hide" -H "Authorization: Bearer $OP"       # 204
 curl -s -o /dev/null -w '%{http_code}\n' "$B/videos/$V"                     # 404 for guests
