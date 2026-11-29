@@ -209,6 +209,40 @@ services:
       redis:
         condition: service_healthy
 
+  # Transcoder worker (Python + ffmpeg). Off by default: it consumes the SHARED dev
+  # transcode-queue, so start it on purpose:
+  #
+  #   docker compose -f deploy/local/docker-compose.yml --profile transcoder up -d transcoder
+  #   docker compose -f deploy/local/docker-compose.yml --profile transcoder run --rm transcoder preflight
+  #
+  # Settings come from services/transcoder/.env (copy .env.example). No database access.
+  # Hardened like ECS: read-only root filesystem, non-root user, no new privileges; the
+  # job workspace is a tmpfs at /scratch (sized for demo files, not 1 GB sources).
+  transcoder:
+    profiles: ["transcoder"]
+    build:
+      context: ../..
+      dockerfile: services/transcoder/Dockerfile
+    env_file:
+      - path: ../../services/transcoder/.env
+        required: false
+    # Host user, so the container can read the mounted ~/.aws files (usually mode 600).
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    environment:
+      AWS_CONFIG_FILE: /aws/config
+      AWS_SHARED_CREDENTIALS_FILE: /aws/credentials
+      SCRATCH_DIR: /scratch
+    volumes:
+      - ${HOME}/.aws:/aws:ro
+    read_only: true
+    tmpfs:
+      - /scratch:size=${TRANSCODER_SCRATCH_SIZE:-4g},mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    # SIGTERM, then up to 120 s to stop, like the ECS stopTimeout.
+    stop_grace_period: 120s
+
   # Local API gateway: the single entry point for clients in development,
   # http://localhost:8000/api/v1 (Android emulator: http://10.0.2.2:8000/api/v1).
   # Routes by path like the ALB and adds dev-only CORS. See gateway/nginx.conf.
