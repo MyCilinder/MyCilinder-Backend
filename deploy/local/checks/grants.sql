@@ -26,6 +26,7 @@ BEGIN
             ('auth_svc',         'catalog.videos',              'SELECT', false),
             -- Cross-schema reads go through views only.
             ('interactions_svc', 'catalog.v_video_visibility',  'SELECT', true),
+            ('upload_svc',       'catalog.v_video_visibility',  'SELECT', true),
             ('catalog_svc',      'interactions.v_video_stats',  'SELECT', true),
             ('catalog_svc',      'interactions.video_stats',    'SELECT', false),
             ('catalog_svc',      'auth.v_user_public',          'SELECT', true),
