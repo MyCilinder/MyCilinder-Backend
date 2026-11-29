@@ -6,12 +6,13 @@ synchronous psycopg pool, redis-py and boto3.
 
 from __future__ import annotations
 
+import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, Path, Request
 from fastapi.responses import JSONResponse
 
-from app.api.models import CreateUploadRequest
+from app.api.models import CreateUploadRequest, RefreshUploadUrlsRequest
 from app.ratelimit import Limiters
 from app.services.uploads import UploadService
 from app.web.auth import Claims, require_user
@@ -51,3 +52,20 @@ def create_upload(
         status_code=201,
         headers={**NO_STORE, "Location": f"/api/v1/videos/{instructions.video_id}"},
     )
+
+
+VideoId = Annotated[uuid.UUID, Path(alias="videoId")]
+
+
+@router.post("/{videoId}/urls")
+def refresh_upload_urls(
+    video_id: VideoId,
+    body: RefreshUploadUrlsRequest | None = None,
+    user: Claims = Depends(require_user),
+    service: UploadService = Depends(_service),
+    limiters: Limiters = Depends(_limiters),
+) -> JSONResponse:
+    limiters.write.enforce(user.user_id)
+    parts = body.part_numbers if body else None
+    instructions = service.refresh_urls(user.user_id, video_id, parts)
+    return JSONResponse(instructions.to_json(), headers=NO_STORE)

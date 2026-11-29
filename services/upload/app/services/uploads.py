@@ -93,6 +93,15 @@ def seconds_until_utc_midnight(now: datetime) -> float:
     return (midnight - now).total_seconds()
 
 
+def _bad_parts(detail: str) -> ProblemError:
+    return ProblemError(
+        400,
+        ProblemType.VALIDATION_ERROR,
+        detail,
+        errors=[FieldError(rule="part-number", field="partNumbers", message=detail)],
+    )
+
+
 class _KeyTaken(Exception):
     """A concurrent request with the same key committed first; replay it."""
 
@@ -217,6 +226,50 @@ class UploadService:
             )
         plan = plan_upload(existing.size_bytes, self._settings)
         return CreateResult(self._instructions(existing, plan, self._clock()), replayed=True)
+
+    # -- POST /uploads/{videoId}/urls ------------------------------------------------
+
+    def refresh_urls(
+        self, user_id: uuid.UUID, video_id: uuid.UUID, part_numbers: Sequence[int] | None
+    ) -> Instructions:
+        """Re-signs the URL(s) of a video still in ``PENDING_UPLOAD`` (UC-03 4a, 4b,
+        FR-UP-09). No quota is used. For multipart, ``part_numbers`` limits the response
+        to the parts the client still needs; omitted means every part."""
+        req = self._pending_upload_of(user_id, video_id)
+        if part_numbers is not None:
+            if not req.is_multipart:
+                raise _bad_parts("partNumbers is only valid for a multipart upload")
+            assert req.part_count is not None
+            beyond = [n for n in part_numbers if n > req.part_count]
+            if beyond:
+                raise _bad_parts(f"this upload has {req.part_count} parts")
+        plan = plan_upload(req.size_bytes, self._settings)
+        numbers = sorted(part_numbers) if part_numbers else None
+        return self._instructions(req, plan, self._clock(), numbers)
+
+    def _pending_upload_of(self, user_id: uuid.UUID, video_id: uuid.UUID) -> UploadRequest:
+        """The upload of a video the caller owns and that is still ``PENDING_UPLOAD``.
+
+        404 for an unknown video, 403 for someone else's (the ownership check uses the
+        token's subject, never a client-supplied id, SEC-02), 409 when the upload has
+        moved on (already uploaded, processing, or EXPIRED after 24 hours).
+        """
+        with self._db.transaction() as conn:
+            seen = videos.visibility(conn, video_id)
+            req = idempotency.find_by_video(conn, video_id) if seen else None
+        if seen is None:
+            raise ProblemError(404, ProblemType.NOT_FOUND)
+        if seen.owner_id != user_id:
+            raise ProblemError(403, ProblemType.FORBIDDEN, "Only the owner can upload this video.")
+        if seen.status != PENDING_UPLOAD:
+            raise ProblemError(
+                409, ProblemType.CONFLICT, f"Video is {seen.status}, not PENDING_UPLOAD."
+            )
+        if req is None:
+            # A PENDING_UPLOAD video that this service did not create (for example seed
+            # data): there is no upload to re-sign.
+            raise ProblemError(409, ProblemType.CONFLICT, "Video has no upload in progress.")
+        return req
 
     # -- URL issuing -----------------------------------------------------------------
 
