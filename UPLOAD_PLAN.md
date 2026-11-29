@@ -214,6 +214,6 @@ commit. **Demo:** `git log` on `feat/uploads` shows the plan commit.
 - Update Architecture §4.1, the Data Design, and `c4-level3-upload.puml` (rate limiter,
   status reader); re-render the PNG if `plantuml` is available.
 - Notes for `MyCilinder-Infra` (not done here): raw-bucket CORS must expose `ETag`; the task
-  role needs `s3:PutObject`, `s3:CreateMultipartUpload` (`PutObject`),
-  `s3:AbortMultipartUpload`.
+  role needs `s3:PutObject` (which also covers creating, uploading parts of, and completing
+  a multipart upload) and `s3:AbortMultipartUpload` on `raw/*`.
 - **Demo:** register, log in, `POST /uploads`, PUT, transcoder, `READY` in `GET /me/videos`.
