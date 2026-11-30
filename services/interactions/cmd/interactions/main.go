@@ -128,6 +128,7 @@ func run() error {
 	if cfg.JobsEnabled {
 		runner := jobs.NewRunner(slog.Default(),
 			jobs.Flush(cfg.FlushInterval, jobs.PGLocker{Pool: writer}, redisCounters, store.ApplyDeltas, slog.Default()),
+			jobs.Reconcile(cfg.ReconcileInterval, jobs.PGLocker{Pool: writer}, redisCounters, jobs.StoreReconcileRepo, slog.Default()),
 		)
 		background.Add(1)
 		go func() { defer background.Done(); runner.Run(ctx) }()

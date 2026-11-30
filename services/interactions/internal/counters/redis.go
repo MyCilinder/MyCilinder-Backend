@@ -186,3 +186,48 @@ func (r *Redis) Restore(ctx context.Context, deltas map[string]domain.Stats) err
 	_, err := pipe.Exec(ctx)
 	return err
 }
+
+// popDeltasScript reads and deletes the deltas of the given ids (ARGV) and removes them
+// from the dirty set, atomically. Same reply shape as popDirtyScript.
+var popDeltasScript = redis.NewScript(`
+local out = {}
+for _, id in ipairs(ARGV) do
+  local k = 'stats:delta:' .. id
+  local d = redis.call('HMGET', k, 'views', 'likes', 'comments')
+  redis.call('DEL', k)
+  redis.call('SREM', KEYS[1], id)
+  if d[1] or d[2] or d[3] then
+    table.insert(out, id)
+    for i = 1, 3 do table.insert(out, d[i] or '0') end
+  end
+end
+return out
+`)
+
+// PopDeltas takes the pending deltas of ids (only those that have one).
+func (r *Redis) PopDeltas(ctx context.Context, ids []string) (map[string]domain.Stats, error) {
+	if len(ids) == 0 {
+		return map[string]domain.Stats{}, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	res, err := popDeltasScript.Run(ctx, r.rdb, []string{dirtyKey}, args...).Slice()
+	if err != nil {
+		return nil, err
+	}
+	return parseDeltas(res)
+}
+
+// Invalidate deletes stats:{id} for ids, so the next read rebuilds them.
+func (r *Redis) Invalidate(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = statsKey(id)
+	}
+	return r.rdb.Del(ctx, keys...).Err()
+}

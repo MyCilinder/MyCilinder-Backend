@@ -62,3 +62,40 @@ func ApplyDeltas(ctx context.Context, db DBTX, deltas map[string]domain.Stats) e
 func (s *Store) ApplyDeltas(ctx context.Context, deltas map[string]domain.Stats) error {
 	return ApplyDeltas(ctx, s.writer, deltas)
 }
+
+// StatsIDsAfter returns up to limit video ids from video_stats greater than after, in
+// order (keyset on the primary key).
+func StatsIDsAfter(ctx context.Context, db DBTX, after string, limit int) ([]string, error) {
+	rows, err := db.Query(ctx,
+		`SELECT video_id::text FROM interactions.video_stats WHERE video_id > $1::uuid ORDER BY video_id LIMIT $2`,
+		after, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// Recount sets like_count and comment_count of ids from the likes and visible comments
+// rows (BR-07). view_count has no source rows and is left alone. It returns how many
+// rows were corrected.
+func Recount(ctx context.Context, db DBTX, ids []string) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	tag, err := db.Exec(ctx, `
+		WITH c AS (
+			SELECT s.video_id,
+			       (SELECT count(*) FROM interactions.likes l WHERE l.video_id = s.video_id) AS likes,
+			       (SELECT count(*) FROM interactions.comments m
+			         WHERE m.video_id = s.video_id AND m.hidden_at IS NULL) AS comments
+			FROM interactions.video_stats s
+			WHERE s.video_id = ANY($1::uuid[])
+		)
+		UPDATE interactions.video_stats s
+		SET like_count = c.likes, comment_count = c.comments, updated_at = now()
+		FROM c
+		WHERE s.video_id = c.video_id
+		  AND (s.like_count, s.comment_count) IS DISTINCT FROM (c.likes, c.comments)`,
+		ids)
+	return int(tag.RowsAffected()), err
+}
