@@ -247,6 +247,37 @@ services:
       redis:
         condition: service_healthy
 
+  # Interactions service (stats, comments, likes, views, reports). Settings come from
+  # services/interactions/.env (copy .env.example); the database and Redis addresses below
+  # override the 127.0.0.1 values in that file. No AWS access: the service only talks to
+  # Postgres and Redis.
+  interactions:
+    build:
+      context: ../..
+      dockerfile: services/interactions/Dockerfile
+    env_file:
+      - path: ../../services/interactions/.env
+        required: false
+    environment:
+      DATABASE_URL: postgres://interactions_svc:interactions_svc_local@postgres:5432/mycilinder?sslmode=disable
+      DATABASE_READER_URL: postgres://interactions_svc:interactions_svc_local@postgres:5432/mycilinder?sslmode=disable
+      REDIS_ADDR: redis:6379
+    # Direct access for debugging. Clients use the gateway on :8000.
+    ports:
+      - "${INTERACTIONS_PORT:-8003}:8000"
+    depends_on:
+      migrate-interactions:
+        condition: service_completed_successfully
+      # Grants on catalog.v_video_visibility, auth.v_user_public, and audit.audit_log.
+      migrate-catalog:
+        condition: service_completed_successfully
+      migrate-auth:
+        condition: service_completed_successfully
+      migrate-audit:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
   # Transcoder worker (Python + ffmpeg). Off by default: it consumes the SHARED dev
   # transcode-queue, so start it on purpose:
   #
@@ -303,6 +334,8 @@ services:
       catalog:
         condition: service_started
       upload:
+        condition: service_started
+      interactions:
         condition: service_started
 
 volumes:
