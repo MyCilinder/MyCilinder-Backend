@@ -95,3 +95,22 @@ func parseStats(vals []any) (domain.Stats, error) {
 	}
 	return domain.Stats{Views: n[0], Likes: n[1], Comments: n[2]}, nil
 }
+
+// incrScript adds ARGV[2] to counter ARGV[1]: in stats:{id} if the key exists (renewing
+// its TTL), always in stats:delta:{id}, and marks the video dirty. One script, so the
+// three changes are atomic.
+var incrScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[1]) == 1 then
+  redis.call('HINCRBY', KEYS[1], ARGV[1], ARGV[2])
+  redis.call('EXPIRE', KEYS[1], ARGV[3])
+end
+redis.call('HINCRBY', KEYS[2], ARGV[1], ARGV[2])
+redis.call('SADD', KEYS[3], ARGV[4])
+return 1
+`)
+
+// Incr adds n to counter c of video id.
+func (r *Redis) Incr(ctx context.Context, id string, c domain.Counter, n int64, ttl time.Duration) error {
+	return incrScript.Run(ctx, r.rdb, []string{statsKey(id), deltaKey(id), dirtyKey},
+		string(c), n, int64(ttl/time.Second), id).Err()
+}

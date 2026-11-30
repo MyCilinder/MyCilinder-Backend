@@ -22,3 +22,9 @@ func toVideoStats(v stats.View) videoStats {
 		LikedByMe:    v.LikedByMe,
 	}
 }
+
+// likeState is LikeState.
+type likeState struct {
+	Liked     bool  `json:"liked"`
+	LikeCount int64 `json:"likeCount"`
+}

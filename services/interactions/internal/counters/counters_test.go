@@ -73,3 +73,24 @@ func TestGetBothDownIsUnavailable(t *testing.T) {
 		t.Fatalf("err = %v, want ErrUnavailable", err)
 	}
 }
+
+func TestIncr(t *testing.T) {
+	be := newFakeBackend()
+	s := New(be, newFakeDB())
+	ctx := context.Background()
+
+	// No stats key yet: only the delta and the dirty set change.
+	s.Incr(ctx, vid, domain.Likes, 1)
+	if _, ok := be.stats[vid]; ok || be.deltas[vid].Likes != 1 || !be.dirty[vid] {
+		t.Fatalf("after Incr without key: stats=%v delta=%+v dirty=%v", be.stats, be.deltas[vid], be.dirty)
+	}
+	// With the key present, it is updated too.
+	be.stats[vid] = domain.Stats{Likes: 4}
+	s.Incr(ctx, vid, domain.Likes, -1)
+	if be.stats[vid].Likes != 3 || be.deltas[vid].Likes != 0 {
+		t.Fatalf("after Incr with key: stats=%+v delta=%+v", be.stats[vid], be.deltas[vid])
+	}
+	// Redis down: no panic, no error to the caller.
+	be.setDown(true)
+	s.Incr(ctx, vid, domain.Likes, 1)
+}

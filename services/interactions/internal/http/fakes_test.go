@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/domain"
+	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/likes"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/stats"
 )
 
@@ -31,5 +32,32 @@ func testOptions() Options {
 	return Options{
 		Verifier: fakeVerifier{},
 		Stats:    &fakeStats{liked: map[string]bool{userSub: true}},
+		Likes:    &fakeLikes{},
 	}
+}
+
+type fakeLikes struct{ liked map[string]bool }
+
+func (f *fakeLikes) set(videoID, userID string, like bool) (likes.State, error) {
+	if videoID != readyVideo {
+		return likes.State{}, domain.ErrNotFound
+	}
+	if f.liked == nil {
+		f.liked = map[string]bool{}
+	}
+	f.liked[userID] = like
+	n := int64(0)
+	for _, l := range f.liked {
+		if l {
+			n++
+		}
+	}
+	return likes.State{Liked: like, LikeCount: n}, nil
+}
+
+func (f *fakeLikes) Like(_ context.Context, v, u string) (likes.State, error) {
+	return f.set(v, u, true)
+}
+func (f *fakeLikes) Unlike(_ context.Context, v, u string) (likes.State, error) {
+	return f.set(v, u, false)
 }

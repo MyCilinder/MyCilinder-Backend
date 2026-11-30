@@ -76,3 +76,17 @@ func (f *fakeDB) Stats(_ context.Context, id string) (domain.Stats, error) {
 	}
 	return f.rows[id], nil
 }
+
+func (f *fakeBackend) Incr(_ context.Context, id string, c domain.Counter, n int64, ttl time.Duration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down {
+		return errDown
+	}
+	if s, ok := f.stats[id]; ok {
+		f.stats[id], f.ttl[id] = s.With(c, n), ttl
+	}
+	f.deltas[id] = f.deltas[id].With(c, n)
+	f.dirty[id] = true
+	return nil
+}

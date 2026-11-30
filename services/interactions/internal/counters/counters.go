@@ -21,6 +21,7 @@ const StatsTTL = time.Hour
 type Backend interface {
 	Get(ctx context.Context, id string) (domain.Stats, bool, error)
 	Rebuild(ctx context.Context, id string, base domain.Stats, ttl time.Duration) (domain.Stats, error)
+	Incr(ctx context.Context, id string, c domain.Counter, n int64, ttl time.Duration) error
 }
 
 // DB is the durable side, implemented by *store.Store.
@@ -64,4 +65,14 @@ func (s *Store) Get(ctx context.Context, id string) (domain.Stats, error) {
 		return base.NonNegative(), nil
 	}
 	return rebuilt.NonNegative(), nil
+}
+
+// Incr adds n to counter c of a video. It is called after the source row committed, so
+// it never fails the request: if Redis is down the increment is logged and lost until
+// the hourly reconcile recounts likes and comments from their rows (BR-07).
+func (s *Store) Incr(ctx context.Context, id string, c domain.Counter, n int64) {
+	if err := s.backend.Incr(ctx, id, c, n, StatsTTL); err != nil {
+		middleware.Logger(ctx).Warn("redis unavailable, counter update lost until reconcile",
+			"counter", string(c), "err", err)
+	}
 }
