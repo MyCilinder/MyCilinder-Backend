@@ -26,6 +26,7 @@ import (
 	httpapi "github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/http"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/jobs"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/likes"
+	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/redisguard"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/reports"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/stats"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/store"
@@ -98,6 +99,9 @@ func run() error {
 	// (Data Design §3.2), so an outage is logged, not fatal, and it is not part of /readyz.
 	rdb := redisclient.New(redisclient.Options{Addr: cfg.RedisAddr, Password: cfg.RedisPassword, TLS: cfg.RedisTLS})
 	defer rdb.Close()
+	// After a connection failure, skip Redis for a few seconds instead of paying a dial
+	// timeout on every call; requests fall back immediately.
+	rdb.AddHook(redisguard.New(5 * time.Second))
 	pingCtx, cancelPing := context.WithTimeout(ctx, 2*time.Second)
 	if err := redisclient.Ping(rdb)(pingCtx); err != nil {
 		slog.Warn("redis unreachable at startup; counters will degrade to Postgres", "err", err)
@@ -117,7 +121,7 @@ func run() error {
 	repo := store.New(writer, reader)
 	guard := visibility.New(repo)
 	redisCounters := counters.NewRedis(rdb)
-	counterStore := counters.New(redisCounters, repo)
+	counterStore := counters.New(redisCounters, repo, counters.DefaultBufferCap)
 	statsSvc := stats.NewService(guard, counterStore, repo)
 	likeSvc := likes.NewService(guard, repo, counterStore)
 	commentSvc := comments.NewService(guard, repo, counterStore)
@@ -130,9 +134,13 @@ func run() error {
 	var background sync.WaitGroup
 	defer background.Wait()
 	if cfg.JobsEnabled {
+		drain := func(ctx context.Context) (int, error) {
+			return counterStore.DrainBuffer(ctx, redisCounters, slog.Default())
+		}
+		locker := jobs.PGLocker{Pool: writer}
 		runner := jobs.NewRunner(slog.Default(),
-			jobs.Flush(cfg.FlushInterval, jobs.PGLocker{Pool: writer}, redisCounters, store.ApplyDeltas, slog.Default()),
-			jobs.Reconcile(cfg.ReconcileInterval, jobs.PGLocker{Pool: writer}, redisCounters, jobs.StoreReconcileRepo, slog.Default()),
+			jobs.Flush(cfg.FlushInterval, locker, redisCounters, store.ApplyDeltas, drain, slog.Default()),
+			jobs.Reconcile(cfg.ReconcileInterval, locker, redisCounters, jobs.StoreReconcileRepo, drain, slog.Default()),
 		)
 		background.Add(1)
 		go func() { defer background.Done(); runner.Run(ctx) }()

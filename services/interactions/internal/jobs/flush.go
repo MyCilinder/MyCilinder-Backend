@@ -23,18 +23,32 @@ type Deltas interface {
 // ApplyFunc writes deltas to video_stats in the given transaction (store.ApplyDeltas).
 type ApplyFunc func(ctx context.Context, db store.DBTX, deltas map[string]domain.Stats) error
 
+// DrainFunc writes this task's in-memory counter buffer to video_stats
+// (counters.Store.DrainBuffer). nil means there is no buffer.
+type DrainFunc func(ctx context.Context) (int, error)
+
 // Flush returns the job that applies pending counter deltas to video_stats.
 //
-// Each batch pops up to BatchSize videos and their deltas atomically (Lua) under the
-// flush lock, then applies them with one batched upsert. On a database error the deltas
-// are added back to Redis. A crash between the pop and the commit loses at most one
-// batch, which Data Design §3.2 accepts.
-func Flush(interval time.Duration, locker Locker, deltas Deltas, apply ApplyFunc, log *slog.Logger) Job {
+// A run first drains this task's in-memory buffer (deltas recorded while Redis was
+// down) straight into video_stats; that needs no lock, because each task drains only
+// its own buffer and the upsert is additive. Then each batch pops up to BatchSize
+// videos and their deltas atomically (Lua) under the flush lock and applies them with
+// one batched upsert. On a database error the deltas are added back to Redis. A crash
+// between the pop and the commit loses at most one batch, which Data Design §3.2
+// accepts.
+func Flush(interval time.Duration, locker Locker, deltas Deltas, apply ApplyFunc, drain DrainFunc, log *slog.Logger) Job {
 	if log == nil {
 		log = slog.Default()
 	}
 	return Job{Name: "flush", Interval: interval, Run: func(ctx context.Context) (int, bool, error) {
 		total := 0
+		if drain != nil {
+			n, err := drain(ctx)
+			if err != nil {
+				return 0, true, err
+			}
+			total += n
+		}
 		for i := 0; i < maxBatchesPerRun; i++ {
 			n, ran, err := flushBatch(ctx, locker, deltas, apply, log)
 			total += n

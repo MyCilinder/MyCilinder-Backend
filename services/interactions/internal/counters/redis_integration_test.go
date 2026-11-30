@@ -50,7 +50,7 @@ func TestStoreGetOnRealStack(t *testing.T) {
 	f.Stats(id, 7, 1, 0)
 	testdb.CleanRedis(t, rdb, id)
 
-	s := New(NewRedis(rdb), repoStats)
+	s := New(NewRedis(rdb), repoStats, 0)
 	got, err := s.Get(context.Background(), id)
 	if err != nil || got != (domain.Stats{Views: 7, Likes: 1}) {
 		t.Fatalf("Get = %+v, %v", got, err)

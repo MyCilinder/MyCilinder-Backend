@@ -88,7 +88,7 @@ func TestReconcileCorrectsDrift(t *testing.T) {
 		visible: map[string]int64{a: 2, b: 1}, // hidden comments are not in this count
 	}
 	rc := &fakeReconciler{fakeDeltas: fakeDeltas{pending: map[string]domain.Stats{a: {Views: 4, Likes: 1}}}}
-	n, ran, err := RunOnce(context.Background(), Reconcile(time.Hour, &fakeLocker{}, rc, w.repo(), nil))
+	n, ran, err := RunOnce(context.Background(), Reconcile(time.Hour, &fakeLocker{}, rc, w.repo(), nil, nil))
 	if err != nil || !ran || n != 1 {
 		t.Fatalf("RunOnce = %d, %v, %v", n, ran, err)
 	}
@@ -100,7 +100,7 @@ func TestReconcileCorrectsDrift(t *testing.T) {
 		t.Errorf("pending = %v, invalidated = %v", rc.pending, rc.invalidated)
 	}
 	// Idempotent: the second run corrects nothing.
-	if n, _, _ := RunOnce(context.Background(), Reconcile(time.Hour, &fakeLocker{}, rc, w.repo(), nil)); n != 0 {
+	if n, _, _ := RunOnce(context.Background(), Reconcile(time.Hour, &fakeLocker{}, rc, w.repo(), nil, nil)); n != 0 {
 		t.Errorf("second run corrected %d", n)
 	}
 }
@@ -112,7 +112,7 @@ func TestReconcileBatches(t *testing.T) {
 		w.stats[id] = domain.Stats{Likes: 1}
 	}
 	rc := &fakeReconciler{fakeDeltas: fakeDeltas{pending: map[string]domain.Stats{}}}
-	n, _, err := RunOnce(context.Background(), Reconcile(time.Hour, &fakeLocker{}, rc, w.repo(), nil))
+	n, _, err := RunOnce(context.Background(), Reconcile(time.Hour, &fakeLocker{}, rc, w.repo(), nil, nil))
 	if err != nil || n != len(all) {
 		t.Fatalf("n = %d, %v", n, err)
 	}
@@ -129,13 +129,13 @@ func TestReconcileLockHeldAndErrors(t *testing.T) {
 	w := &world{stats: map[string]domain.Stats{a: {Likes: 9}}, likes: map[string]int64{}, visible: map[string]int64{}}
 	rc := &fakeReconciler{fakeDeltas: fakeDeltas{pending: map[string]domain.Stats{a: {Views: 1}}}}
 
-	_, ran, err := RunOnce(context.Background(), Reconcile(time.Hour, &fakeLocker{held: map[int64]bool{LockReconcile: true}}, rc, w.repo(), nil))
+	_, ran, err := RunOnce(context.Background(), Reconcile(time.Hour, &fakeLocker{held: map[int64]bool{LockReconcile: true}}, rc, w.repo(), nil, nil))
 	if ran || err != nil || w.stats[a].Likes != 9 {
 		t.Fatalf("held: ran=%v err=%v stats=%+v", ran, err, w.stats[a])
 	}
 
 	w.recountFail = true
-	if _, _, err := RunOnce(context.Background(), Reconcile(time.Hour, &fakeLocker{}, rc, w.repo(), nil)); err == nil {
+	if _, _, err := RunOnce(context.Background(), Reconcile(time.Hour, &fakeLocker{}, rc, w.repo(), nil, nil)); err == nil {
 		t.Fatal("want an error")
 	}
 	if rc.pending[a] != (domain.Stats{Views: 1}) || len(rc.invalidated) != 0 {

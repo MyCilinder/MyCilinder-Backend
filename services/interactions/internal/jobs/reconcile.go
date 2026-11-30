@@ -38,13 +38,21 @@ const zeroUUID = "00000000-0000-0000-0000-000000000000"
 // visible comments, and after the commit deletes the batch's stats:{id} keys so they
 // rebuild from the corrected rows. view_count is not touched.
 //
+// This task's in-memory buffer is drained first; a recount followed by a late drain
+// would count those deltas twice. If the drain fails the run is skipped.
+//
 // A like that lands between the delta flush and the recount can be counted twice until
 // the next run; BR-07 allows that drift.
-func Reconcile(interval time.Duration, locker Locker, rc Reconciler, repo ReconcileRepo, log *slog.Logger) Job {
+func Reconcile(interval time.Duration, locker Locker, rc Reconciler, repo ReconcileRepo, drain DrainFunc, log *slog.Logger) Job {
 	if log == nil {
 		log = slog.Default()
 	}
 	return Job{Name: "reconcile", Interval: interval, Run: func(ctx context.Context) (int, bool, error) {
+		if drain != nil {
+			if _, err := drain(ctx); err != nil {
+				return 0, false, err
+			}
+		}
 		after, corrected, ranAny := zeroUUID, 0, false
 		for {
 			var batch []string

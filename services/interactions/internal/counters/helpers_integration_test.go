@@ -17,3 +17,7 @@ type statsReader struct{ pool *pgxpool.Pool }
 func (s statsReader) Stats(ctx context.Context, id string) (domain.Stats, error) {
 	return store.New(s.pool, nil).Stats(ctx, id)
 }
+
+func (s statsReader) ApplyDeltas(ctx context.Context, d map[string]domain.Stats) error {
+	return store.New(s.pool, nil).ApplyDeltas(ctx, d)
+}

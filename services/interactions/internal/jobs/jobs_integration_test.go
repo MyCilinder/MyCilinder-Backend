@@ -36,7 +36,7 @@ func TestFlushParallelRunnersApplyOnce(t *testing.T) {
 		time.Sleep(300 * time.Millisecond)
 		return store.ApplyDeltas(ctx, db, d)
 	}
-	job := Flush(time.Second, PGLocker{Pool: pool}, r, slowApply, nil)
+	job := Flush(time.Second, PGLocker{Pool: pool}, r, slowApply, nil, nil)
 
 	var wg sync.WaitGroup
 	results := make([]bool, 2)
@@ -108,7 +108,7 @@ func TestReconcileOnRealStack(t *testing.T) {
 	rdb.HSet(ctx, "stats:"+id, "views", 777, "likes", 999, "comments", 50)
 
 	r := counters.NewRedis(rdb)
-	job := Reconcile(time.Hour, PGLocker{Pool: pool}, r, StoreReconcileRepo, nil)
+	job := Reconcile(time.Hour, PGLocker{Pool: pool}, r, StoreReconcileRepo, nil, nil)
 	if _, ran, err := RunOnce(ctx, job); err != nil || !ran {
 		t.Fatalf("RunOnce: ran=%v err=%v", ran, err)
 	}

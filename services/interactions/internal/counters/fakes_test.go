@@ -103,3 +103,27 @@ func (f *fakeBackend) MarkView(_ context.Context, v, viewer string, _ time.Durat
 	f.views[v+viewer] = true
 	return true, nil
 }
+
+func (f *fakeDB) ApplyDeltas(_ context.Context, d map[string]domain.Stats) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down {
+		return errors.New("db down")
+	}
+	for id, s := range d {
+		f.rows[id] = f.rows[id].Add(s).NonNegative()
+	}
+	return nil
+}
+
+func (f *fakeBackend) Invalidate(_ context.Context, ids []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down {
+		return errDown
+	}
+	for _, id := range ids {
+		delete(f.stats, id)
+	}
+	return nil
+}

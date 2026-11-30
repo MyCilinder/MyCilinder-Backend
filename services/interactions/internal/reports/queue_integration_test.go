@@ -127,7 +127,7 @@ func TestHideCommentOnRealStack(t *testing.T) {
 		video, testdb.UUID())
 	t.Cleanup(func() { f.Exec(`DELETE FROM audit.audit_log WHERE target_id = $1`, comment) })
 
-	ctr := counters.New(counters.NewRedis(rdb), repo)
+	ctr := counters.New(counters.NewRedis(rdb), repo, 0)
 	q := reports.NewQueue(repo, reports.Moderation{}, ctr)
 	operator := testdb.UUID()
 	for i := 0; i < 2; i++ {

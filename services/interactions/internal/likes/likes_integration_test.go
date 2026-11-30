@@ -21,7 +21,7 @@ func TestConcurrentLikesCountOnce(t *testing.T) {
 	id := f.Video("READY")
 	testdb.CleanRedis(t, rdb, id)
 	user := testdb.UUID()
-	ctr := counters.New(counters.NewRedis(rdb), repo)
+	ctr := counters.New(counters.NewRedis(rdb), repo, 0)
 	svc := likes.NewService(visibility.New(repo), repo, ctr)
 	ctx := context.Background()
 
