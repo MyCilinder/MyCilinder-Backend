@@ -14,7 +14,7 @@ import (
 	"github.com/MyCilinder/MyCilinder-Backend/libs/go/problem"
 )
 
-// Options configures the router. Verifier is required.
+// Options configures the router. Verifier and every service are required.
 type Options struct {
 	OriginVerifyEnabled bool
 	OriginVerifySecret  string
@@ -23,6 +23,8 @@ type Options struct {
 	Verifier jwtauth.Verifier
 	// OperatorsGroup is the cognito:groups value required on /ops routes.
 	OperatorsGroup string
+
+	Stats StatsService
 }
 
 // NewRouter returns the service handler.
@@ -33,7 +35,7 @@ func NewRouter(opts Options) http.Handler {
 	if opts.OperatorsGroup == "" {
 		opts.OperatorsGroup = "operators"
 	}
-	h := &handlers{}
+	h := &handlers{stats: opts.Stats}
 
 	r := chi.NewRouter()
 	r.Use(middleware.Correlation)

@@ -1,0 +1,75 @@
+package counters
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/domain"
+)
+
+const vid = "5eed1000-0000-4000-8000-000000000001"
+
+func TestGetHit(t *testing.T) {
+	be, db := newFakeBackend(), newFakeDB()
+	be.stats[vid] = domain.Stats{Views: 7, Likes: 2, Comments: 1}
+	got, err := New(be, db).Get(context.Background(), vid)
+	if err != nil || got != (domain.Stats{Views: 7, Likes: 2, Comments: 1}) {
+		t.Fatalf("Get = %+v, %v", got, err)
+	}
+	if db.reads != 0 {
+		t.Errorf("hit read the database %d times", db.reads)
+	}
+}
+
+func TestGetMissRebuildsFromDBPlusDelta(t *testing.T) {
+	be, db := newFakeBackend(), newFakeDB()
+	db.rows[vid] = domain.Stats{Views: 15230, Likes: 3, Comments: 2}
+	be.deltas[vid] = domain.Stats{Views: 1, Likes: 1}
+	s := New(be, db)
+	got, err := s.Get(context.Background(), vid)
+	if err != nil || got != (domain.Stats{Views: 15231, Likes: 4, Comments: 2}) {
+		t.Fatalf("Get = %+v, %v", got, err)
+	}
+	if be.ttl[vid] != StatsTTL {
+		t.Errorf("ttl = %s, want %s", be.ttl[vid], StatsTTL)
+	}
+	// The second call is a hit.
+	if _, err := s.Get(context.Background(), vid); err != nil || db.reads != 1 || be.rebuilt != 1 {
+		t.Errorf("second Get: err=%v reads=%d rebuilt=%d", err, db.reads, be.rebuilt)
+	}
+}
+
+func TestGetMissingRowIsZero(t *testing.T) {
+	got, err := New(newFakeBackend(), newFakeDB()).Get(context.Background(), vid)
+	if err != nil || !got.IsZero() {
+		t.Fatalf("Get = %+v, %v", got, err)
+	}
+}
+
+func TestGetClampsNegative(t *testing.T) {
+	be := newFakeBackend()
+	be.stats[vid] = domain.Stats{Likes: -1}
+	got, _ := New(be, newFakeDB()).Get(context.Background(), vid)
+	if got.Likes != 0 {
+		t.Errorf("likes = %d, want 0", got.Likes)
+	}
+}
+
+func TestGetRedisDownServesDB(t *testing.T) {
+	be, db := newFakeBackend(), newFakeDB()
+	be.down = true
+	db.rows[vid] = domain.Stats{Views: 5}
+	got, err := New(be, db).Get(context.Background(), vid)
+	if err != nil || got != (domain.Stats{Views: 5}) {
+		t.Fatalf("Get = %+v, %v", got, err)
+	}
+}
+
+func TestGetBothDownIsUnavailable(t *testing.T) {
+	be, db := newFakeBackend(), newFakeDB()
+	be.down, db.down = true, true
+	if _, err := New(be, db).Get(context.Background(), vid); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("err = %v, want ErrUnavailable", err)
+	}
+}

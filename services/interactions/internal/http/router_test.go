@@ -26,8 +26,6 @@ func (fakeVerifier) Verify(_ context.Context, raw string) (jwtauth.Claims, error
 	return jwtauth.Claims{}, jwtauth.ErrInvalidToken
 }
 
-func testOptions() Options { return Options{Verifier: fakeVerifier{}} }
-
 func serve(h http.Handler, method, path, token string, hdr ...string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(""))
 	if token != "" {
@@ -53,8 +51,9 @@ func TestRouteAuth(t *testing.T) {
 		{"GET", v + "/comments", "", ni},
 		{"GET", v + "/comments", "bad", ni}, // no auth middleware at all
 		// Optional.
-		{"GET", v + "/stats", "", ni},
-		{"GET", v + "/stats", "user", ni},
+		{"GET", "/api/v1/videos/" + readyVideo + "/stats", "", 200},
+		{"GET", "/api/v1/videos/" + readyVideo + "/stats", "user", 200},
+		{"GET", v + "/stats", "", 404},
 		{"GET", v + "/stats", "bad", 401},
 		{"POST", v + "/views", "", ni},
 		{"POST", v + "/views", "bad", 401},

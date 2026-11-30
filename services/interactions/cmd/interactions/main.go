@@ -19,7 +19,11 @@ import (
 	"github.com/MyCilinder/MyCilinder-Backend/libs/go/middleware/jwtauth"
 	"github.com/MyCilinder/MyCilinder-Backend/libs/go/redisclient"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/config"
+	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/counters"
 	httpapi "github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/http"
+	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/stats"
+	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/store"
+	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/visibility"
 )
 
 func main() {
@@ -82,7 +86,6 @@ func run() error {
 		defer reader.Close()
 		checks = append(checks, health.Check{Name: "database_reader", Fn: db.Ping(reader)})
 	}
-	_ = reader // used by the repositories added in later tasks
 
 	// Redis holds counters, view dedup, and rate limits. Every path degrades without it
 	// (Data Design §3.2), so an outage is logged, not fatal, and it is not part of /readyz.
@@ -103,6 +106,12 @@ func run() error {
 	}
 	defer func() { _ = verifier.Close(context.Background()) }()
 
+	// Repositories and use cases.
+	repo := store.New(writer, reader)
+	guard := visibility.New(repo)
+	counterStore := counters.New(counters.NewRedis(rdb), repo)
+	statsSvc := stats.NewService(guard, counterStore, repo)
+
 	slog.Info("starting",
 		"jobsEnabled", cfg.JobsEnabled,
 		"separateReader", cfg.DatabaseReaderURL != cfg.DatabaseURL,
@@ -114,6 +123,7 @@ func run() error {
 		ReadinessChecks:     checks,
 		Verifier:            verifier,
 		OperatorsGroup:      cfg.OperatorsGroup,
+		Stats:               statsSvc,
 	})
 
 	srv := &http.Server{
