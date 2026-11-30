@@ -53,7 +53,17 @@ BEGIN
             ('catalog_svc',      'audit.audit_log',             'DELETE', false),
             ('interactions_svc', 'audit.audit_log',             'DELETE', false),
             ('upload_svc',       'audit.audit_log',             'DELETE', false),
-            ('catalog_svc',      'audit.audit_log',             'SELECT', false)
+            ('catalog_svc',      'audit.audit_log',             'SELECT', false),
+            -- Interactions: comments are hidden (UPDATE), never deleted; likes are
+            -- inserted and deleted, never updated; counters and reports are never
+            -- deleted.
+            ('interactions_svc', 'interactions.comments',       'UPDATE', true),
+            ('interactions_svc', 'interactions.likes',          'INSERT', true),
+            ('interactions_svc', 'interactions.likes',          'UPDATE', false),
+            ('interactions_svc', 'interactions.video_stats',    'DELETE', false),
+            ('interactions_svc', 'interactions.reports',        'UPDATE', true),
+            ('interactions_svc', 'interactions.reports',        'DELETE', false),
+            ('interactions_svc', 'audit.audit_log',             'SELECT', false)
         ) AS t(role_name, object_name, privilege, expected)
     LOOP
         IF has_table_privilege(c.role_name, c.object_name, c.privilege) IS DISTINCT FROM c.expected THEN
@@ -73,6 +83,7 @@ BEGIN
             ('catalog_svc',      'audit',        true),
             ('catalog_svc',      'upload',       false),
             ('interactions_svc', 'catalog',      true),
+            ('interactions_svc', 'auth',         true),
             ('interactions_svc', 'upload',       false),
             ('upload_svc',       'catalog',      true),
             ('upload_svc',       'auth',         false),
