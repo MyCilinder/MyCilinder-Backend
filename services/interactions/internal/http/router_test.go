@@ -48,8 +48,9 @@ func TestRouteAuth(t *testing.T) {
 		want                int
 	}{
 		// Public.
-		{"GET", v + "/comments", "", ni},
-		{"GET", v + "/comments", "bad", ni}, // no auth middleware at all
+		{"GET", "/api/v1/videos/" + readyVideo + "/comments", "", 200},
+		{"GET", "/api/v1/videos/" + readyVideo + "/comments", "bad", 200}, // no auth middleware at all
+		{"GET", v + "/comments", "", 404},
 		// Optional.
 		{"GET", "/api/v1/videos/" + readyVideo + "/stats", "", 200},
 		{"GET", "/api/v1/videos/" + readyVideo + "/stats", "user", 200},
@@ -59,7 +60,7 @@ func TestRouteAuth(t *testing.T) {
 		{"POST", v + "/views", "bad", 401},
 		// JWT.
 		{"POST", v + "/comments", "", 401},
-		{"POST", v + "/comments", "user", ni},
+		{"POST", v + "/comments", "user", 400}, // empty body
 		{"PUT", v + "/like", "", 401},
 		{"PUT", v + "/like", "user", 404},
 		{"PUT", "/api/v1/videos/" + readyVideo + "/like", "user", 200},
@@ -122,12 +123,12 @@ func TestOriginVerify(t *testing.T) {
 	opts := testOptions()
 	opts.OriginVerifyEnabled, opts.OriginVerifySecret = true, "s3cret"
 	h := NewRouter(opts)
-	const path = "/api/v1/videos/x/comments"
+	path := "/api/v1/videos/" + readyVideo + "/stats"
 	if got := serve(h, "GET", path, "").Code; got != 403 {
 		t.Errorf("without header = %d, want 403", got)
 	}
-	if got := serve(h, "GET", path, "", "X-Origin-Verify", "s3cret").Code; got != 501 {
-		t.Errorf("with header = %d, want 501", got)
+	if got := serve(h, "GET", path, "", "X-Origin-Verify", "s3cret").Code; got != 200 {
+		t.Errorf("with header = %d, want 200", got)
 	}
 	// Health endpoints skip the check.
 	if got := serve(h, "GET", "/healthz", "").Code; got != 200 {

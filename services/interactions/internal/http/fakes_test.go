@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"context"
+	"time"
 
+	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/comments"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/domain"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/likes"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/stats"
@@ -33,6 +35,7 @@ func testOptions() Options {
 		Verifier: fakeVerifier{},
 		Stats:    &fakeStats{liked: map[string]bool{userSub: true}},
 		Likes:    &fakeLikes{},
+		Comments: &fakeComments{},
 	}
 }
 
@@ -60,4 +63,36 @@ func (f *fakeLikes) Like(_ context.Context, v, u string) (likes.State, error) {
 }
 func (f *fakeLikes) Unlike(_ context.Context, v, u string) (likes.State, error) {
 	return f.set(v, u, false)
+}
+
+type fakeComments struct{ lastBody string }
+
+func (f *fakeComments) List(_ context.Context, videoID, raw string, limit int) (comments.Page, error) {
+	if videoID != readyVideo {
+		return comments.Page{}, domain.ErrNotFound
+	}
+	if raw == "bad" {
+		return comments.Page{}, domain.Invalid("cursor", "format", "cursor is invalid")
+	}
+	c := domain.Comment{ID: "5eed2000-0000-4000-8000-000000000001", VideoID: videoID,
+		AuthorID: "5eed0000-0000-4000-8000-000000000001", AuthorName: "Ana",
+		Body: "¡Qué bonito se ve el campus!", CreatedAt: time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)}
+	p := comments.Page{Items: []domain.Comment{c}}
+	if raw == "" {
+		p.NextCursor = "next"
+	}
+	return p, nil
+}
+
+func (f *fakeComments) Post(_ context.Context, videoID, authorID, body string) (domain.Comment, error) {
+	if videoID != readyVideo {
+		return domain.Comment{}, domain.ErrNotFound
+	}
+	trimmed, err := comments.ValidateBody(body)
+	if err != nil {
+		return domain.Comment{}, err
+	}
+	f.lastBody = trimmed
+	return domain.Comment{ID: "5eed2000-0000-4000-8000-0000000000aa", VideoID: videoID, AuthorID: authorID,
+		AuthorName: domain.UnknownAuthorName, Body: trimmed, CreatedAt: time.Now()}, nil
 }

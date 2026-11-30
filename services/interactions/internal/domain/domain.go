@@ -4,6 +4,7 @@ package domain
 import (
 	"errors"
 	"strings"
+	"time"
 )
 
 // Limits from BR-LIM and openapi.yaml.
@@ -115,4 +116,14 @@ func NormalizeID(id string) (string, bool) {
 		return "", false
 	}
 	return strings.ToLower(id), true
+}
+
+// Comment is a visible comment with its author's display name.
+type Comment struct {
+	ID         string
+	VideoID    string
+	AuthorID   string
+	AuthorName string
+	Body       string
+	CreatedAt  time.Time
 }

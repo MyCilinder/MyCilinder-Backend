@@ -24,8 +24,9 @@ type Options struct {
 	// OperatorsGroup is the cognito:groups value required on /ops routes.
 	OperatorsGroup string
 
-	Stats StatsService
-	Likes LikeService
+	Stats    StatsService
+	Likes    LikeService
+	Comments CommentService
 }
 
 // NewRouter returns the service handler.
@@ -36,7 +37,7 @@ func NewRouter(opts Options) http.Handler {
 	if opts.OperatorsGroup == "" {
 		opts.OperatorsGroup = "operators"
 	}
-	h := &handlers{stats: opts.Stats, likes: opts.Likes}
+	h := &handlers{stats: opts.Stats, likes: opts.Likes, comments: opts.Comments}
 
 	r := chi.NewRouter()
 	r.Use(middleware.Correlation)

@@ -88,3 +88,20 @@ func TestWrongListRejected(t *testing.T) {
 		t.Errorf("cursor of another search accepted")
 	}
 }
+
+func TestCommentsSort(t *testing.T) {
+	const video = "5eed1000-0000-4000-8000-000000000001"
+	ts := time.Date(2026, 11, 29, 18, 0, 0, 123456000, time.UTC)
+	raw := AfterTime(Comments, video, ts, id).Encode()
+	got, err := Decode(raw, Comments, video)
+	if err != nil || !got.Time.Equal(ts) || got.ID != id {
+		t.Fatalf("round trip = %+v, %v", got, err)
+	}
+	// Scoped to the video, and not interchangeable with another timestamp list.
+	if _, err := Decode(raw, Comments, "5eed1000-0000-4000-8000-000000000002"); !errors.Is(err, ErrInvalid) {
+		t.Error("comments cursor of another video accepted")
+	}
+	if _, err := Decode(raw, Recent, video); !errors.Is(err, ErrInvalid) {
+		t.Error("comments cursor accepted for recent")
+	}
+}

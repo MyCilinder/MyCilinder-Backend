@@ -18,6 +18,7 @@ import (
 	"github.com/MyCilinder/MyCilinder-Backend/libs/go/health"
 	"github.com/MyCilinder/MyCilinder-Backend/libs/go/middleware/jwtauth"
 	"github.com/MyCilinder/MyCilinder-Backend/libs/go/redisclient"
+	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/comments"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/config"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/counters"
 	httpapi "github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/http"
@@ -113,6 +114,7 @@ func run() error {
 	counterStore := counters.New(counters.NewRedis(rdb), repo)
 	statsSvc := stats.NewService(guard, counterStore, repo)
 	likeSvc := likes.NewService(guard, repo, counterStore)
+	commentSvc := comments.NewService(guard, repo, counterStore)
 
 	slog.Info("starting",
 		"jobsEnabled", cfg.JobsEnabled,
@@ -127,6 +129,7 @@ func run() error {
 		OperatorsGroup:      cfg.OperatorsGroup,
 		Stats:               statsSvc,
 		Likes:               likeSvc,
+		Comments:            commentSvc,
 	})
 
 	srv := &http.Server{

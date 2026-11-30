@@ -1,6 +1,11 @@
 package httpapi
 
-import "github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/stats"
+import (
+	"time"
+
+	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/domain"
+	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/stats"
+)
 
 // Response bodies, field for field from openapi.yaml components.schemas.
 
@@ -27,4 +32,41 @@ func toVideoStats(v stats.View) videoStats {
 type likeState struct {
 	Liked     bool  `json:"liked"`
 	LikeCount int64 `json:"likeCount"`
+}
+
+// userRef is UserRef.
+type userRef struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"displayName"`
+}
+
+// comment is Comment.
+type comment struct {
+	ID        string    `json:"id"`
+	VideoID   string    `json:"videoId"`
+	Author    userRef   `json:"author"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// commentPage is CommentPage. nextCursor is null on the last page.
+type commentPage struct {
+	Items      []comment `json:"items"`
+	NextCursor *string   `json:"nextCursor"`
+}
+
+func toComment(c domain.Comment) comment {
+	return comment{
+		ID: c.ID, VideoID: c.VideoID,
+		Author:    userRef{ID: c.AuthorID, DisplayName: c.AuthorName},
+		Body:      c.Body,
+		CreatedAt: c.CreatedAt.UTC(),
+	}
+}
+
+func nullable(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
