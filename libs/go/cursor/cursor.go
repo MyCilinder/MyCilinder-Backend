@@ -8,6 +8,7 @@
 //	recent, creator  published_at (RFC 3339 with nanoseconds)
 //	mine             created_at   (RFC 3339 with nanoseconds)
 //	comments         created_at   (RFC 3339 with nanoseconds; scope = video id)
+//	reports          created_at   (RFC 3339 with nanoseconds; scope = report status)
 //	most_viewed      view count   (int64)
 //	search           rank         (float32, the exact value PostgreSQL returned)
 //
@@ -36,6 +37,7 @@ const (
 	Creator    Sort = "creator"
 	Mine       Sort = "mine"
 	Comments   Sort = "comments"
+	Reports    Sort = "reports"
 )
 
 // MaxLength is the longest cursor the API accepts (openapi parameters.Cursor).
@@ -150,7 +152,7 @@ const (
 
 func keyKind(s Sort) kind {
 	switch s {
-	case Recent, Creator, Mine, Comments:
+	case Recent, Creator, Mine, Comments, Reports:
 		return kindTime
 	case MostViewed:
 		return kindInt

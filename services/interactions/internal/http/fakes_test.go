@@ -39,6 +39,7 @@ func testOptions() Options {
 		Comments: &fakeComments{},
 		Views:    &fakeViews{},
 		Reports:  &fakeReports{},
+		Queue:    &fakeQueue{},
 	}
 }
 
@@ -133,4 +134,40 @@ func (f *fakeReports) Create(_ context.Context, reporterID string, n reports.New
 	f.open[reporterID+n.TargetID] = true
 	return domain.Report{ID: "5eed3000-0000-4000-8000-000000000001", ReporterID: reporterID, TargetType: n.TargetType,
 		TargetID: n.TargetID, Reason: n.Reason, Details: n.Details, Status: domain.ReportOpen, CreatedAt: time.Now()}, nil
+}
+
+const openReport = "5eed3000-0000-4000-8000-000000000001"
+
+type fakeQueue struct{ resolved bool }
+
+func (f *fakeQueue) List(_ context.Context, status, raw string, limit int) (reports.Page, error) {
+	if status == "" {
+		status = domain.ReportOpen
+	}
+	if !reports.ValidStatus(status) {
+		return reports.Page{}, domain.Invalid("status", "enum", "bad status")
+	}
+	r := domain.Report{ID: openReport, ReporterID: userSub, TargetType: "VIDEO", TargetID: readyVideo,
+		Reason: "SPAM", Status: status, CreatedAt: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)}
+	if status != domain.ReportOpen {
+		now, by := time.Now(), "22222222-2222-2222-2222-222222222222"
+		r.ResolvedAt, r.ResolvedBy = &now, &by
+	}
+	return reports.Page{Items: []domain.Report{r}}, nil
+}
+
+func (f *fakeQueue) Resolve(_ context.Context, operatorID, id, status string) (domain.Report, error) {
+	if status != domain.ReportResolved && status != domain.ReportDismissed {
+		return domain.Report{}, domain.Invalid("status", "enum", "bad status")
+	}
+	if id != openReport {
+		return domain.Report{}, domain.ErrNotFound
+	}
+	if f.resolved {
+		return domain.Report{}, &domain.ConflictError{Message: "Report is not OPEN."}
+	}
+	f.resolved = true
+	now := time.Now()
+	return domain.Report{ID: id, ReporterID: userSub, TargetType: "VIDEO", TargetID: readyVideo, Reason: "SPAM",
+		Status: status, CreatedAt: now, ResolvedAt: &now, ResolvedBy: &operatorID}, nil
 }

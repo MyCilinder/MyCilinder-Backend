@@ -69,3 +69,8 @@ func isConnectionError(ctx context.Context, err error) bool {
 	var pgErr *pgconn.PgError
 	return !errors.As(err, &pgErr)
 }
+
+// InTx runs fn in a writer transaction. It commits when fn returns nil.
+func (s *Store) InTx(ctx context.Context, fn func(DBTX) error) error {
+	return pgx.BeginFunc(ctx, s.writer, func(tx pgx.Tx) error { return fn(tx) })
+}

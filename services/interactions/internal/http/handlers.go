@@ -42,6 +42,12 @@ type ReportService interface {
 	Create(ctx context.Context, reporterID string, n reports.NewReport) (domain.Report, error)
 }
 
+// QueueService is implemented by *reports.Queue.
+type QueueService interface {
+	List(ctx context.Context, status, rawCursor string, limit int) (reports.Page, error)
+	Resolve(ctx context.Context, operatorID, reportID, status string) (domain.Report, error)
+}
+
 // handlers holds the route handlers. Handlers whose task has not landed yet answer 501.
 type handlers struct {
 	stats    StatsService
@@ -49,6 +55,7 @@ type handlers struct {
 	comments CommentService
 	views    ViewService
 	reports  ReportService
+	queue    QueueService
 }
 
 func notImplemented(w http.ResponseWriter, r *http.Request) {
@@ -71,9 +78,7 @@ func (h *handlers) getStats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toVideoStats(v))
 }
 
-func (h *handlers) listReports(w http.ResponseWriter, r *http.Request)  { notImplemented(w, r) }
-func (h *handlers) updateReport(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
-func (h *handlers) hideComment(w http.ResponseWriter, r *http.Request)  { notImplemented(w, r) }
+func (h *handlers) hideComment(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
 
 // PUT /videos/{videoId}/like (JWT).
 func (h *handlers) putLike(w http.ResponseWriter, r *http.Request) {
@@ -168,4 +173,48 @@ func (h *handlers) createReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, toReport(rep))
+}
+
+// GET /ops/reports?status=&cursor=&limit= (operator).
+func (h *handlers) listReports(w http.ResponseWriter, r *http.Request) {
+	c, limit, ok := pageParams(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	if q.Has("status") && q.Get("status") == "" {
+		writeValidation(w, r, "status must be OPEN, RESOLVED, or DISMISSED",
+			problem.FieldError{Field: "status", Rule: "enum"})
+		return
+	}
+	p, err := h.queue.List(r.Context(), q.Get("status"), c, limit)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	out := reportPage{Items: make([]report, 0, len(p.Items)), NextCursor: nullable(p.NextCursor)}
+	for _, rep := range p.Items {
+		out.Items = append(out.Items, toReport(rep))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// PATCH /ops/reports/{reportId} (operator).
+func (h *handlers) updateReport(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Status *string `json:"status"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Status == nil {
+		writeValidation(w, r, "status is required", problem.FieldError{Field: "status", Rule: "required"})
+		return
+	}
+	rep, err := h.queue.Resolve(r.Context(), subject(r), chi.URLParam(r, "reportId"), *req.Status)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toReport(rep))
 }

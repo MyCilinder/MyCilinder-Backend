@@ -97,3 +97,9 @@ func toReport(r domain.Report) report {
 	}
 	return out
 }
+
+// reportPage is ReportPage.
+type reportPage struct {
+	Items      []report `json:"items"`
+	NextCursor *string  `json:"nextCursor"`
+}

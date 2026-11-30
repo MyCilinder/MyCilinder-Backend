@@ -105,3 +105,19 @@ func TestCommentsSort(t *testing.T) {
 		t.Error("comments cursor accepted for recent")
 	}
 }
+
+func TestReportsSort(t *testing.T) {
+	ts := time.Date(2026, 11, 29, 18, 0, 0, 1000, time.UTC)
+	raw := AfterTime(Reports, "OPEN", ts, id).Encode()
+	got, err := Decode(raw, Reports, "OPEN")
+	if err != nil || !got.Time.Equal(ts) || got.ID != id {
+		t.Fatalf("round trip = %+v, %v", got, err)
+	}
+	// Scoped to the status filter, and not interchangeable with comments.
+	if _, err := Decode(raw, Reports, "RESOLVED"); !errors.Is(err, ErrInvalid) {
+		t.Error("OPEN cursor accepted for RESOLVED")
+	}
+	if _, err := Decode(raw, Comments, "OPEN"); !errors.Is(err, ErrInvalid) {
+		t.Error("reports cursor accepted for comments")
+	}
+}
