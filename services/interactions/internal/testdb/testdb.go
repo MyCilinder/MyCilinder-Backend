@@ -5,6 +5,8 @@
 //	TEST_ADMIN_DATABASE_URL  postgres on the same database (fixtures and checks)
 //	TEST_REDIS_ADDR          the Compose Redis, for example 127.0.0.1:6379
 //
+// Redis tests use logical database 15, so flushing stats:dirty in a test never touches
+// the dev data the running service keeps in database 0.
 // interactions_svc cannot create videos or users, so fixtures are created and removed
 // through the admin connection, with fresh random ids for every test.
 package testdb
@@ -20,7 +22,6 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/MyCilinder/MyCilinder-Backend/libs/go/db"
-	"github.com/MyCilinder/MyCilinder-Backend/libs/go/redisclient"
 )
 
 // Pool connects with the URL in env, or skips the test when it is unset.
@@ -48,7 +49,7 @@ func Redis(t testing.TB) *redis.Client {
 	if addr == "" {
 		t.Skip("TEST_REDIS_ADDR not set")
 	}
-	c := redisclient.New(redisclient.Options{Addr: addr})
+	c := redis.NewClient(&redis.Options{Addr: addr, DB: 15})
 	t.Cleanup(func() { _ = c.Close() })
 	return c
 }

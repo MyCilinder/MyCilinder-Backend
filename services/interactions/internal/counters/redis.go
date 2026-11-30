@@ -122,3 +122,67 @@ func viewKey(videoID, viewerID string) string { return "view:" + videoID + ":" +
 func (r *Redis) MarkView(ctx context.Context, videoID, viewerID string, ttl time.Duration) (bool, error) {
 	return r.rdb.SetNX(ctx, viewKey(videoID, viewerID), 1, ttl).Result()
 }
+
+// popDirtyScript takes up to ARGV[1] ids from stats:dirty and, for each, reads and
+// deletes its delta, atomically. It returns a flat list: id, views, likes, comments, ...
+// The delta keys are built inside the script, which is fine with cluster mode disabled.
+var popDirtyScript = redis.NewScript(`
+local ids = redis.call('SPOP', KEYS[1], ARGV[1])
+local out = {}
+for _, id in ipairs(ids) do
+  local k = ARGV[2] .. id
+  local d = redis.call('HMGET', k, 'views', 'likes', 'comments')
+  redis.call('DEL', k)
+  table.insert(out, id)
+  for i = 1, 3 do table.insert(out, d[i] or '0') end
+end
+return out
+`)
+
+// PopDirty removes up to n videos from the dirty set and returns their pending deltas,
+// which are cleared. The caller must apply them or Restore them.
+func (r *Redis) PopDirty(ctx context.Context, n int) (map[string]domain.Stats, error) {
+	res, err := popDirtyScript.Run(ctx, r.rdb, []string{dirtyKey}, n, "stats:delta:").Slice()
+	if err != nil {
+		return nil, err
+	}
+	return parseDeltas(res)
+}
+
+func parseDeltas(res []any) (map[string]domain.Stats, error) {
+	if len(res)%4 != 0 {
+		return nil, errors.New("counters: unexpected reply")
+	}
+	out := make(map[string]domain.Stats, len(res)/4)
+	for i := 0; i < len(res); i += 4 {
+		id, ok := res[i].(string)
+		if !ok {
+			return nil, errors.New("counters: unexpected reply")
+		}
+		s, err := parseStats(res[i+1 : i+4])
+		if err != nil {
+			return nil, err
+		}
+		out[id] = s
+	}
+	return out, nil
+}
+
+// Restore adds deltas back to stats:delta:{id} and the dirty set, after a failed flush.
+// stats:{id} is not touched: it already includes them.
+func (r *Redis) Restore(ctx context.Context, deltas map[string]domain.Stats) error {
+	if len(deltas) == 0 {
+		return nil
+	}
+	pipe := r.rdb.TxPipeline()
+	for id, d := range deltas {
+		for c, n := range map[domain.Counter]int64{domain.Views: d.Views, domain.Likes: d.Likes, domain.Comments: d.Comments} {
+			if n != 0 {
+				pipe.HIncrBy(ctx, deltaKey(id), string(c), n)
+			}
+		}
+		pipe.SAdd(ctx, dirtyKey, id)
+	}
+	_, err := pipe.Exec(ctx)
+	return err
+}

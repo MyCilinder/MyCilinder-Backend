@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/config"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/counters"
 	httpapi "github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/http"
+	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/jobs"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/likes"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/stats"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/store"
@@ -112,11 +114,24 @@ func run() error {
 	// Repositories and use cases.
 	repo := store.New(writer, reader)
 	guard := visibility.New(repo)
-	counterStore := counters.New(counters.NewRedis(rdb), repo)
+	redisCounters := counters.NewRedis(rdb)
+	counterStore := counters.New(redisCounters, repo)
 	statsSvc := stats.NewService(guard, counterStore, repo)
 	likeSvc := likes.NewService(guard, repo, counterStore)
 	commentSvc := comments.NewService(guard, repo, counterStore)
 	viewSvc := views.NewService(guard, counterStore)
+
+	// Background jobs. They stop with ctx (SIGTERM); the deferred Wait runs before the
+	// pools and the Redis client close, so a flush in progress can finish.
+	var background sync.WaitGroup
+	defer background.Wait()
+	if cfg.JobsEnabled {
+		runner := jobs.NewRunner(slog.Default(),
+			jobs.Flush(cfg.FlushInterval, jobs.PGLocker{Pool: writer}, redisCounters, store.ApplyDeltas, slog.Default()),
+		)
+		background.Add(1)
+		go func() { defer background.Done(); runner.Run(ctx) }()
+	}
 
 	slog.Info("starting",
 		"jobsEnabled", cfg.JobsEnabled,
