@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/MyCilinder/MyCilinder-Backend/services/catalog/internal/cursor"
+	"github.com/MyCilinder/MyCilinder-Backend/libs/go/cursor"
 	"github.com/MyCilinder/MyCilinder-Backend/services/catalog/internal/video"
 )
 

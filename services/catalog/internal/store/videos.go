@@ -18,7 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/MyCilinder/MyCilinder-Backend/services/catalog/internal/cursor"
+	"github.com/MyCilinder/MyCilinder-Backend/libs/go/cursor"
 	"github.com/MyCilinder/MyCilinder-Backend/services/catalog/internal/video"
 )
 
