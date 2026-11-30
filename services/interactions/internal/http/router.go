@@ -28,6 +28,7 @@ type Options struct {
 	Likes    LikeService
 	Comments CommentService
 	Views    ViewService
+	Reports  ReportService
 }
 
 // NewRouter returns the service handler.
@@ -38,7 +39,7 @@ func NewRouter(opts Options) http.Handler {
 	if opts.OperatorsGroup == "" {
 		opts.OperatorsGroup = "operators"
 	}
-	h := &handlers{stats: opts.Stats, likes: opts.Likes, comments: opts.Comments, views: opts.Views}
+	h := &handlers{stats: opts.Stats, likes: opts.Likes, comments: opts.Comments, views: opts.Views, reports: opts.Reports}
 
 	r := chi.NewRouter()
 	r.Use(middleware.Correlation)

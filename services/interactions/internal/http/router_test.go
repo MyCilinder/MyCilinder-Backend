@@ -69,7 +69,7 @@ func TestRouteAuth(t *testing.T) {
 		{"DELETE", "/api/v1/videos/" + readyVideo + "/like", "user", 200},
 		{"POST", "/api/v1/reports", "", 401},
 		{"POST", "/api/v1/reports", "bad", 401},
-		{"POST", "/api/v1/reports", "user", ni},
+		{"POST", "/api/v1/reports", "user", 400}, // empty body
 		// Operator.
 		{"GET", "/api/v1/ops/reports", "", 401},
 		{"GET", "/api/v1/ops/reports", "user", 403},
@@ -93,7 +93,7 @@ func TestRouteAuth(t *testing.T) {
 }
 
 func TestStubIsProblemJSON(t *testing.T) {
-	rec := serve(NewRouter(testOptions()), "POST", "/api/v1/reports", "user")
+	rec := serve(NewRouter(testOptions()), "GET", "/api/v1/ops/reports", "operator")
 	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
 		t.Errorf("content type = %q", ct)
 	}

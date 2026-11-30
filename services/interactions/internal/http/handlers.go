@@ -11,6 +11,7 @@ import (
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/comments"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/domain"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/likes"
+	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/reports"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/stats"
 )
 
@@ -36,12 +37,18 @@ type ViewService interface {
 	Record(ctx context.Context, videoID, userID, sessionID string) error
 }
 
+// ReportService is implemented by *reports.Service.
+type ReportService interface {
+	Create(ctx context.Context, reporterID string, n reports.NewReport) (domain.Report, error)
+}
+
 // handlers holds the route handlers. Handlers whose task has not landed yet answer 501.
 type handlers struct {
 	stats    StatsService
 	likes    LikeService
 	comments CommentService
 	views    ViewService
+	reports  ReportService
 }
 
 func notImplemented(w http.ResponseWriter, r *http.Request) {
@@ -64,7 +71,6 @@ func (h *handlers) getStats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toVideoStats(v))
 }
 
-func (h *handlers) createReport(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
 func (h *handlers) listReports(w http.ResponseWriter, r *http.Request)  { notImplemented(w, r) }
 func (h *handlers) updateReport(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
 func (h *handlers) hideComment(w http.ResponseWriter, r *http.Request)  { notImplemented(w, r) }
@@ -135,4 +141,31 @@ func (h *handlers) recordView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// POST /reports (JWT).
+func (h *handlers) createReport(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		TargetType *string `json:"targetType"`
+		TargetID   *string `json:"targetId"`
+		Reason     *string `json:"reason"`
+		Details    *string `json:"details"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	for field, v := range map[string]*string{"targetType": req.TargetType, "targetId": req.TargetID, "reason": req.Reason} {
+		if v == nil {
+			writeValidation(w, r, field+" is required", problem.FieldError{Field: field, Rule: "required"})
+			return
+		}
+	}
+	rep, err := h.reports.Create(r.Context(), subject(r), reports.NewReport{
+		TargetType: *req.TargetType, TargetID: *req.TargetID, Reason: *req.Reason, Details: req.Details,
+	})
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, toReport(rep))
 }

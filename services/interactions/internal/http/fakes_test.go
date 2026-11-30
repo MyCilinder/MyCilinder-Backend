@@ -7,6 +7,7 @@ import (
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/comments"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/domain"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/likes"
+	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/reports"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/stats"
 )
 
@@ -37,6 +38,7 @@ func testOptions() Options {
 		Likes:    &fakeLikes{},
 		Comments: &fakeComments{},
 		Views:    &fakeViews{},
+		Reports:  &fakeReports{},
 	}
 }
 
@@ -111,4 +113,24 @@ func (f *fakeViews) Record(_ context.Context, videoID, userID, sessionID string)
 	}
 	f.viewers = append(f.viewers, userID+sessionID)
 	return nil
+}
+
+type fakeReports struct{ open map[string]bool }
+
+func (f *fakeReports) Create(_ context.Context, reporterID string, n reports.NewReport) (domain.Report, error) {
+	if err := n.Validate(); err != nil {
+		return domain.Report{}, err
+	}
+	if n.TargetID != readyVideo {
+		return domain.Report{}, domain.ErrNotFound
+	}
+	if f.open == nil {
+		f.open = map[string]bool{}
+	}
+	if f.open[reporterID+n.TargetID] {
+		return domain.Report{}, &domain.ConflictError{Message: "You already have an open report on this target."}
+	}
+	f.open[reporterID+n.TargetID] = true
+	return domain.Report{ID: "5eed3000-0000-4000-8000-000000000001", ReporterID: reporterID, TargetType: n.TargetType,
+		TargetID: n.TargetID, Reason: n.Reason, Details: n.Details, Status: domain.ReportOpen, CreatedAt: time.Now()}, nil
 }

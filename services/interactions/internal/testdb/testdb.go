@@ -115,10 +115,11 @@ func (f *Fixtures) Video(status string) string {
 	                $4, CASE WHEN $5 THEN now() END)`,
 		id, UUID(), status, dur, media)
 	f.t.Cleanup(func() {
+		f.Exec(`DELETE FROM interactions.reports WHERE target_id = $1
+		        OR target_id IN (SELECT c.id FROM interactions.comments c WHERE c.video_id = $1)`, id)
 		f.Exec(`DELETE FROM interactions.likes WHERE video_id = $1`, id)
 		f.Exec(`DELETE FROM interactions.comments WHERE video_id = $1`, id)
 		f.Exec(`DELETE FROM interactions.video_stats WHERE video_id = $1`, id)
-		f.Exec(`DELETE FROM interactions.reports WHERE target_id = $1`, id)
 		f.Exec(`DELETE FROM catalog.videos WHERE id = $1`, id)
 	})
 	return id

@@ -127,3 +127,33 @@ type Comment struct {
 	Body       string
 	CreatedAt  time.Time
 }
+
+// Report enums (openapi ReportTargetType, ReportReason, ReportStatus).
+const (
+	TargetVideo   = "VIDEO"
+	TargetComment = "COMMENT"
+
+	ReportOpen      = "OPEN"
+	ReportResolved  = "RESOLVED"
+	ReportDismissed = "DISMISSED"
+)
+
+// ReportReasons is the ReportReason enum.
+var ReportReasons = map[string]bool{
+	"SPAM": true, "HARASSMENT": true, "SEXUAL_CONTENT": true, "VIOLENCE": true, "COPYRIGHT": true, "OTHER": true,
+}
+
+// Report is one row of interactions.reports. Details, ResolvedAt and ResolvedBy are nil
+// when unset.
+type Report struct {
+	ID         string
+	ReporterID string
+	TargetType string
+	TargetID   string
+	Reason     string
+	Details    *string
+	Status     string
+	CreatedAt  time.Time
+	ResolvedAt *time.Time
+	ResolvedBy *string
+}

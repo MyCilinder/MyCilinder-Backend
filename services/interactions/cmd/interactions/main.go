@@ -25,6 +25,7 @@ import (
 	httpapi "github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/http"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/jobs"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/likes"
+	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/reports"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/stats"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/store"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/views"
@@ -120,6 +121,7 @@ func run() error {
 	likeSvc := likes.NewService(guard, repo, counterStore)
 	commentSvc := comments.NewService(guard, repo, counterStore)
 	viewSvc := views.NewService(guard, counterStore)
+	reportSvc := reports.NewService(guard, repo)
 
 	// Background jobs. They stop with ctx (SIGTERM); the deferred Wait runs before the
 	// pools and the Redis client close, so a flush in progress can finish.
@@ -149,6 +151,7 @@ func run() error {
 		Likes:               likeSvc,
 		Comments:            commentSvc,
 		Views:               viewSvc,
+		Reports:             reportSvc,
 	})
 
 	srv := &http.Server{

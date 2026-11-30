@@ -70,3 +70,30 @@ func nullable(s string) *string {
 	}
 	return &s
 }
+
+// report is Report. The nullable fields are always present, as null when unset.
+type report struct {
+	ID         string     `json:"id"`
+	ReporterID string     `json:"reporterId"`
+	TargetType string     `json:"targetType"`
+	TargetID   string     `json:"targetId"`
+	Reason     string     `json:"reason"`
+	Details    *string    `json:"details"`
+	Status     string     `json:"status"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	ResolvedAt *time.Time `json:"resolvedAt"`
+	ResolvedBy *string    `json:"resolvedBy"`
+}
+
+func toReport(r domain.Report) report {
+	out := report{
+		ID: r.ID, ReporterID: r.ReporterID, TargetType: r.TargetType, TargetID: r.TargetID,
+		Reason: r.Reason, Details: r.Details, Status: r.Status, CreatedAt: r.CreatedAt.UTC(),
+		ResolvedBy: r.ResolvedBy,
+	}
+	if r.ResolvedAt != nil {
+		t := r.ResolvedAt.UTC()
+		out.ResolvedAt = &t
+	}
+	return out
+}
