@@ -52,7 +52,7 @@ func TestApplyDeltas(t *testing.T) {
 	err := s.ApplyDeltas(ctx, map[string]domain.Stats{
 		existing: {Views: 5, Likes: 1, Comments: -1},
 		fresh:    {Views: 3, Likes: -2, Comments: 1}, // new row: clamped at 0
-		negative: {Likes: -5},                       // existing row: clamped at 0
+		negative: {Likes: -5},                        // existing row: clamped at 0
 	})
 	if err != nil {
 		t.Fatal(err)
