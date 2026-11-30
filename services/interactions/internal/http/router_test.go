@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -42,7 +41,6 @@ func serve(h http.Handler, method, path, token string, hdr ...string) *httptest.
 func TestRouteAuth(t *testing.T) {
 	h := NewRouter(testOptions())
 	const v = "/api/v1/videos/33333333-3333-3333-3333-333333333333"
-	const ni = 501 // stub handler reached: authentication passed
 	tests := []struct {
 		method, path, token string
 		want                int
@@ -78,7 +76,8 @@ func TestRouteAuth(t *testing.T) {
 		{"PATCH", "/api/v1/ops/reports/x", "operator", 400}, // empty body
 		{"POST", "/api/v1/ops/comments/x/hide", "", 401},
 		{"POST", "/api/v1/ops/comments/x/hide", "user", 403},
-		{"POST", "/api/v1/ops/comments/x/hide", "operator", ni},
+		{"POST", "/api/v1/ops/comments/x/hide", "operator", 404},
+		{"POST", "/api/v1/ops/comments/" + visibleComment + "/hide", "operator", 204},
 		// Unknown route and wrong method.
 		{"GET", "/api/v1/nope", "", 404},
 		{"DELETE", v + "/stats", "", 405},
@@ -89,20 +88,6 @@ func TestRouteAuth(t *testing.T) {
 				t.Errorf("status = %d, want %d", got, tt.want)
 			}
 		})
-	}
-}
-
-func TestStubIsProblemJSON(t *testing.T) {
-	rec := serve(NewRouter(testOptions()), "POST", "/api/v1/ops/comments/x/hide", "operator")
-	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
-		t.Errorf("content type = %q", ct)
-	}
-	var p map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
-		t.Fatal(err)
-	}
-	if p["type"] != "/problems/not-implemented" || p["status"] != float64(501) || p["correlationId"] == "" {
-		t.Errorf("body = %v", p)
 	}
 }
 

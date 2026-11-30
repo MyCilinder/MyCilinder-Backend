@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -62,4 +63,25 @@ func nullIfEmpty(s string) any {
 		return nil
 	}
 	return s
+}
+
+// HideComment sets hidden_at on a visible comment, in db (the caller's transaction).
+// changed is false when the comment was already hidden; an unknown id returns
+// domain.ErrNotFound.
+func HideComment(ctx context.Context, db DBTX, id string) (videoID string, changed bool, err error) {
+	err = db.QueryRow(ctx, `
+		UPDATE interactions.comments SET hidden_at = now()
+		WHERE id = $1 AND hidden_at IS NULL
+		RETURNING video_id::text`, id).Scan(&videoID)
+	if err == nil {
+		return videoID, true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", false, err
+	}
+	err = db.QueryRow(ctx, `SELECT video_id::text FROM interactions.comments WHERE id = $1`, id).Scan(&videoID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, domain.ErrNotFound
+	}
+	return videoID, false, err
 }

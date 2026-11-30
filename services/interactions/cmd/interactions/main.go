@@ -122,7 +122,7 @@ func run() error {
 	commentSvc := comments.NewService(guard, repo, counterStore)
 	viewSvc := views.NewService(guard, counterStore)
 	reportSvc := reports.NewService(guard, repo)
-	queue := reports.NewQueue(repo, reports.Moderation{})
+	queue := reports.NewQueue(repo, reports.Moderation{}, counterStore)
 
 	// Background jobs. They stop with ctx (SIGTERM); the deferred Wait runs before the
 	// pools and the Redis client close, so a flush in progress can finish.

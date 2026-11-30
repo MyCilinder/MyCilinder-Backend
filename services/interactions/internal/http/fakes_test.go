@@ -171,3 +171,12 @@ func (f *fakeQueue) Resolve(_ context.Context, operatorID, id, status string) (d
 	return domain.Report{ID: id, ReporterID: userSub, TargetType: "VIDEO", TargetID: readyVideo, Reason: "SPAM",
 		Status: status, CreatedAt: now, ResolvedAt: &now, ResolvedBy: &operatorID}, nil
 }
+
+const visibleComment = "5eed2000-0000-4000-8000-000000000001"
+
+func (f *fakeQueue) HideComment(_ context.Context, _, id string) error {
+	if id != visibleComment {
+		return domain.ErrNotFound
+	}
+	return nil
+}

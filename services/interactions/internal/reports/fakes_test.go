@@ -44,3 +44,10 @@ func (r *repo) InsertReport(_ context.Context, rep, tt, tid, reason string, deta
 func (r *repo) CommentVisible(_ context.Context, id string) (bool, error) {
 	return id == visibleComment, nil
 }
+
+// countSpy records counter changes.
+type countSpy struct{ changes []domain.Stats }
+
+func (c *countSpy) Incr(_ context.Context, _ string, k domain.Counter, n int64) {
+	c.changes = append(c.changes, domain.Stats{}.With(k, n))
+}

@@ -72,3 +72,7 @@ func TestReportTargetsOnRealDB(t *testing.T) {
 		}
 	}
 }
+
+type noCounters struct{}
+
+func (noCounters) Incr(context.Context, string, domain.Counter, int64) {}

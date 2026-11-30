@@ -43,7 +43,7 @@ func TestQueuePagination(t *testing.T) {
 			CreatedAt: base.Add(time.Duration(i/2) * time.Hour)})
 	}
 	q.rows = append(q.rows, domain.Report{ID: "00000000-0000-4000-8000-000000000099", Status: "RESOLVED", CreatedAt: base})
-	s := NewQueue(q, Moderation{})
+	s := NewQueue(q, Moderation{}, &countSpy{})
 	seen, raw := 0, ""
 	for {
 		p, err := s.List(context.Background(), "", raw, 3)
@@ -96,7 +96,7 @@ func TestResolve(t *testing.T) {
 			return nil
 		},
 	}
-	q := NewQueue(&queueRepo{}, mod)
+	q := NewQueue(&queueRepo{}, mod, &countSpy{})
 	ctx := context.Background()
 
 	r, err := q.Resolve(ctx, "op", id, "DISMISSED")
@@ -127,7 +127,53 @@ func TestResolve(t *testing.T) {
 	// An audit failure fails the whole call (the real transaction rolls back).
 	state[id] = "OPEN"
 	mod.Audit = func(context.Context, store.DBTX, store.AuditEntry) error { return errors.New("permission denied") }
-	if _, err := NewQueue(&queueRepo{}, mod).Resolve(ctx, "op", id, "RESOLVED"); !errors.Is(err, domain.ErrUnavailable) {
+	if _, err := NewQueue(&queueRepo{}, mod, &countSpy{}).Resolve(ctx, "op", id, "RESOLVED"); !errors.Is(err, domain.ErrUnavailable) {
 		t.Errorf("audit failure = %v", err)
+	}
+}
+
+func TestHideComment(t *testing.T) {
+	const comment, video = "5eed2000-0000-4000-8000-000000000001", "5eed1000-0000-4000-8000-000000000001"
+	hidden := map[string]bool{comment: false}
+	var audits []store.AuditEntry
+	mod := Moderation{
+		Hide: func(_ context.Context, _ store.DBTX, id string) (string, bool, error) {
+			h, ok := hidden[id]
+			if !ok {
+				return "", false, domain.ErrNotFound
+			}
+			hidden[id] = true
+			return video, !h, nil
+		},
+		Audit: func(_ context.Context, _ store.DBTX, e store.AuditEntry) error {
+			audits = append(audits, e)
+			return nil
+		},
+	}
+	spy := &countSpy{}
+	q := NewQueue(&queueRepo{}, mod, spy)
+	ctx := context.Background()
+	for i := 0; i < 3; i++ {
+		if err := q.HideComment(ctx, "op", comment); err != nil {
+			t.Fatalf("hide #%d: %v", i+1, err)
+		}
+	}
+	if len(spy.changes) != 1 || spy.changes[0] != (domain.Stats{Comments: -1}) {
+		t.Errorf("counter changes = %v, want one -1", spy.changes)
+	}
+	if len(audits) != 1 || audits[0].Action != store.ActionCommentHidden || audits[0].TargetID != comment {
+		t.Errorf("audits = %+v", audits)
+	}
+	for _, id := range []string{"5eed2000-0000-4000-8000-0000000000ff", "nope"} {
+		if err := q.HideComment(ctx, "op", id); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("%s = %v", id, err)
+		}
+	}
+	// A failing audit fails the call and leaves the counter alone.
+	hidden[comment] = false
+	mod.Audit = func(context.Context, store.DBTX, store.AuditEntry) error { return errors.New("boom") }
+	spy = &countSpy{}
+	if err := NewQueue(&queueRepo{}, mod, spy).HideComment(ctx, "op", comment); !errors.Is(err, domain.ErrUnavailable) || len(spy.changes) != 0 {
+		t.Errorf("audit failure = %v, changes %v", err, spy.changes)
 	}
 }

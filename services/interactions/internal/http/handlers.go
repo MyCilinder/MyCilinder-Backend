@@ -46,9 +46,10 @@ type ReportService interface {
 type QueueService interface {
 	List(ctx context.Context, status, rawCursor string, limit int) (reports.Page, error)
 	Resolve(ctx context.Context, operatorID, reportID, status string) (domain.Report, error)
+	HideComment(ctx context.Context, operatorID, commentID string) error
 }
 
-// handlers holds the route handlers. Handlers whose task has not landed yet answer 501.
+// handlers holds the route handlers.
 type handlers struct {
 	stats    StatsService
 	likes    LikeService
@@ -56,10 +57,6 @@ type handlers struct {
 	views    ViewService
 	reports  ReportService
 	queue    QueueService
-}
-
-func notImplemented(w http.ResponseWriter, r *http.Request) {
-	problem.Write(w, r, http.StatusNotImplemented, problem.NotImplemented, "")
 }
 
 // subject returns the caller's sub, or "" for a guest.
@@ -77,8 +74,6 @@ func (h *handlers) getStats(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, toVideoStats(v))
 }
-
-func (h *handlers) hideComment(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
 
 // PUT /videos/{videoId}/like (JWT).
 func (h *handlers) putLike(w http.ResponseWriter, r *http.Request) {
@@ -217,4 +212,13 @@ func (h *handlers) updateReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, toReport(rep))
+}
+
+// POST /ops/comments/{commentId}/hide (operator). 204, also when already hidden.
+func (h *handlers) hideComment(w http.ResponseWriter, r *http.Request) {
+	if err := h.queue.HideComment(r.Context(), subject(r), chi.URLParam(r, "commentId")); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

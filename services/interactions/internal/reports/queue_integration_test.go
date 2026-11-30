@@ -7,6 +7,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/counters"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/domain"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/reports"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/store"
@@ -24,7 +25,7 @@ func TestResolveWritesAuditOnRealDB(t *testing.T) {
 	operator := testdb.UUID()
 	t.Cleanup(func() { f.Exec(`DELETE FROM audit.audit_log WHERE target_id = $1`, rep.ID) })
 
-	q := reports.NewQueue(repo, reports.Moderation{})
+	q := reports.NewQueue(repo, reports.Moderation{}, noCounters{})
 	got, err := q.Resolve(ctx, operator, rep.ID, "RESOLVED")
 	if err != nil || got.Status != "RESOLVED" || got.ResolvedBy == nil || *got.ResolvedBy != operator || got.ResolvedAt == nil {
 		t.Fatalf("Resolve = %+v, %v", got, err)
@@ -66,7 +67,7 @@ func TestResolveRollsBackWhenAuditFails(t *testing.T) {
 		_, err := db.Exec(ctx, `SELECT count(*) FROM audit.audit_log`)
 		return err
 	}}
-	if _, err := reports.NewQueue(repo, failing).Resolve(ctx, testdb.UUID(), rep.ID, "RESOLVED"); err == nil {
+	if _, err := reports.NewQueue(repo, failing, noCounters{}).Resolve(ctx, testdb.UUID(), rep.ID, "RESOLVED"); err == nil {
 		t.Fatal("want an error")
 	}
 	var status string
@@ -89,7 +90,7 @@ func TestListQueueOrderOnRealDB(t *testing.T) {
 		ids = append(ids, r.ID)
 	}
 	// Walk the whole OPEN queue page by page and check our reports come oldest first.
-	q := reports.NewQueue(repo, reports.Moderation{})
+	q := reports.NewQueue(repo, reports.Moderation{}, noCounters{})
 	var order []string
 	raw := ""
 	for {
@@ -111,5 +112,42 @@ func TestListQueueOrderOnRealDB(t *testing.T) {
 	}
 	if len(order) != 3 || order[0] != ids[0] || order[2] != ids[2] {
 		t.Errorf("order = %v, want %v", order, ids)
+	}
+}
+
+func TestHideCommentOnRealStack(t *testing.T) {
+	f := testdb.New(t)
+	rdb := testdb.Redis(t)
+	repo := store.New(testdb.Service(t), nil)
+	ctx := context.Background()
+	video := f.Video("READY")
+	testdb.CleanRedis(t, rdb, video)
+	var comment string
+	f.Scalar(&comment, `INSERT INTO interactions.comments (video_id, author_id, body) VALUES ($1, $2, 'hola') RETURNING id::text`,
+		video, testdb.UUID())
+	t.Cleanup(func() { f.Exec(`DELETE FROM audit.audit_log WHERE target_id = $1`, comment) })
+
+	ctr := counters.New(counters.NewRedis(rdb), repo)
+	q := reports.NewQueue(repo, reports.Moderation{}, ctr)
+	operator := testdb.UUID()
+	for i := 0; i < 2; i++ {
+		if err := q.HideComment(ctx, operator, comment); err != nil {
+			t.Fatalf("hide #%d: %v", i+1, err)
+		}
+	}
+	var audits int
+	f.Scalar(&audits, `SELECT count(*) FROM audit.audit_log WHERE action = 'comment.hidden' AND target_id = $1`, comment)
+	if audits != 1 {
+		t.Errorf("audit rows = %d, want 1", audits)
+	}
+	if d := rdb.HGet(ctx, "stats:delta:"+video, "comments").Val(); d != "-1" {
+		t.Errorf("comments delta = %q, want -1", d)
+	}
+	page, err := repo.ListComments(ctx, video, nil, "", 10)
+	if err != nil || len(page) != 0 {
+		t.Errorf("list after hide = %v, %v", page, err)
+	}
+	if err := q.HideComment(ctx, operator, testdb.UUID()); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("unknown = %v", err)
 	}
 }

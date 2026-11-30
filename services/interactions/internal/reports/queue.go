@@ -23,25 +23,36 @@ type QueueRepo interface {
 // tests replace them.
 type Moderation struct {
 	Resolve func(ctx context.Context, db store.DBTX, id, status, operatorID string) (domain.Report, error)
+	Hide    func(ctx context.Context, db store.DBTX, commentID string) (videoID string, changed bool, err error)
 	Audit   func(ctx context.Context, db store.DBTX, e store.AuditEntry) error
 }
 
-// Queue implements GET /ops/reports and PATCH /ops/reports/{reportId}.
-type Queue struct {
-	repo QueueRepo
-	mod  Moderation
+// Counters is implemented by *counters.Store.
+type Counters interface {
+	Incr(ctx context.Context, videoID string, c domain.Counter, n int64)
 }
 
-// NewQueue returns a Queue. A zero Moderation uses the store functions and an audit
+// Queue implements the operator routes: GET /ops/reports, PATCH
+// /ops/reports/{reportId}, and POST /ops/comments/{commentId}/hide.
+type Queue struct {
+	repo     QueueRepo
+	mod      Moderation
+	counters Counters
+}
+
+// NewQueue returns a Queue. Zero Moderation fields use the store functions and an audit
 // writer for "interactions".
-func NewQueue(repo QueueRepo, mod Moderation) *Queue {
+func NewQueue(repo QueueRepo, mod Moderation, counters Counters) *Queue {
 	if mod.Resolve == nil {
 		mod.Resolve = store.ResolveReport
+	}
+	if mod.Hide == nil {
+		mod.Hide = store.HideComment
 	}
 	if mod.Audit == nil {
 		mod.Audit = store.NewAudit("interactions").Write
 	}
-	return &Queue{repo: repo, mod: mod}
+	return &Queue{repo: repo, mod: mod, counters: counters}
 }
 
 // Page is one page of reports. NextCursor is empty on the last page.
@@ -125,4 +136,38 @@ func (q *Queue) Resolve(ctx context.Context, operatorID, reportID, status string
 		return domain.Report{}, fmt.Errorf("%w: resolve report: %w", domain.ErrUnavailable, err)
 	}
 	return out, nil
+}
+
+// HideComment hides a comment (FR-MOD-04): it leaves lists and the comment count. Only
+// the call that actually hides it writes the audit row (in the same transaction) and
+// decrements the counter (after the commit), so a repeat changes nothing and still
+// succeeds. An unknown or malformed id is not found.
+func (q *Queue) HideComment(ctx context.Context, operatorID, commentID string) error {
+	id, ok := domain.NormalizeID(commentID)
+	if !ok {
+		return domain.ErrNotFound
+	}
+	var videoID string
+	var changed bool
+	err := q.repo.InTx(ctx, func(tx store.DBTX) error {
+		var err error
+		videoID, changed, err = q.mod.Hide(ctx, tx, id)
+		if err != nil || !changed {
+			return err
+		}
+		return q.mod.Audit(ctx, tx, store.AuditEntry{
+			Action: store.ActionCommentHidden, ActorID: operatorID, TargetType: "comment", TargetID: id,
+			Details: map[string]any{"videoId": videoID},
+		})
+	})
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		return domain.ErrNotFound
+	case err != nil:
+		return fmt.Errorf("%w: hide comment: %w", domain.ErrUnavailable, err)
+	}
+	if changed {
+		q.counters.Incr(ctx, videoID, domain.Comments, -1)
+	}
+	return nil
 }
