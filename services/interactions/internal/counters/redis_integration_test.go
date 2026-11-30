@@ -59,3 +59,23 @@ func TestStoreGetOnRealStack(t *testing.T) {
 		t.Error("stats key not populated")
 	}
 }
+
+func TestMarkViewRealSetNX(t *testing.T) {
+	rdb := testdb.Redis(t)
+	ctx := context.Background()
+	v, viewer := testdb.UUID(), testdb.UUID()
+	t.Cleanup(func() { rdb.Del(ctx, viewKey(v, viewer)) })
+	r := NewRedis(rdb)
+	first, err := r.MarkView(ctx, v, viewer, ViewDedupTTL)
+	if err != nil || !first {
+		t.Fatalf("first = %v, %v", first, err)
+	}
+	again, err := r.MarkView(ctx, v, viewer, ViewDedupTTL)
+	if err != nil || again {
+		t.Fatalf("repeat = %v, %v", again, err)
+	}
+	ttl := rdb.TTL(ctx, viewKey(v, viewer)).Val()
+	if ttl < 1795e9 || ttl > 1800e9 {
+		t.Errorf("TTL = %s, want about 1800s", ttl)
+	}
+}

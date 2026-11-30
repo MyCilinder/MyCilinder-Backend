@@ -56,7 +56,7 @@ func TestRouteAuth(t *testing.T) {
 		{"GET", "/api/v1/videos/" + readyVideo + "/stats", "user", 200},
 		{"GET", v + "/stats", "", 404},
 		{"GET", v + "/stats", "bad", 401},
-		{"POST", v + "/views", "", ni},
+		{"POST", v + "/views", "", 400}, // guest without X-Session-Id
 		{"POST", v + "/views", "bad", 401},
 		// JWT.
 		{"POST", v + "/comments", "", 401},
@@ -93,7 +93,7 @@ func TestRouteAuth(t *testing.T) {
 }
 
 func TestStubIsProblemJSON(t *testing.T) {
-	rec := serve(NewRouter(testOptions()), "POST", "/api/v1/videos/x/views", "")
+	rec := serve(NewRouter(testOptions()), "POST", "/api/v1/reports", "user")
 	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
 		t.Errorf("content type = %q", ct)
 	}

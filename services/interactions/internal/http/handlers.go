@@ -31,11 +31,17 @@ type CommentService interface {
 	Post(ctx context.Context, videoID, authorID, body string) (domain.Comment, error)
 }
 
+// ViewService is implemented by *views.Service.
+type ViewService interface {
+	Record(ctx context.Context, videoID, userID, sessionID string) error
+}
+
 // handlers holds the route handlers. Handlers whose task has not landed yet answer 501.
 type handlers struct {
 	stats    StatsService
 	likes    LikeService
 	comments CommentService
+	views    ViewService
 }
 
 func notImplemented(w http.ResponseWriter, r *http.Request) {
@@ -58,7 +64,6 @@ func (h *handlers) getStats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, toVideoStats(v))
 }
 
-func (h *handlers) recordView(w http.ResponseWriter, r *http.Request)   { notImplemented(w, r) }
 func (h *handlers) createReport(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
 func (h *handlers) listReports(w http.ResponseWriter, r *http.Request)  { notImplemented(w, r) }
 func (h *handlers) updateReport(w http.ResponseWriter, r *http.Request) { notImplemented(w, r) }
@@ -120,4 +125,14 @@ func (h *handlers) postComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, toComment(c))
+}
+
+// POST /videos/{videoId}/views (optional token). 202 with no body, counted or not.
+func (h *handlers) recordView(w http.ResponseWriter, r *http.Request) {
+	err := h.views.Record(r.Context(), chi.URLParam(r, "videoId"), subject(r), r.Header.Get("X-Session-Id"))
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
 }

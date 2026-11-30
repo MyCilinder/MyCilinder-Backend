@@ -90,3 +90,16 @@ func (f *fakeBackend) Incr(_ context.Context, id string, c domain.Counter, n int
 	f.dirty[id] = true
 	return nil
 }
+
+func (f *fakeBackend) MarkView(_ context.Context, v, viewer string, _ time.Duration) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down {
+		return false, errDown
+	}
+	if f.views[v+viewer] {
+		return false, nil
+	}
+	f.views[v+viewer] = true
+	return true, nil
+}

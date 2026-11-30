@@ -114,3 +114,11 @@ func (r *Redis) Incr(ctx context.Context, id string, c domain.Counter, n int64, 
 	return incrScript.Run(ctx, r.rdb, []string{statsKey(id), deltaKey(id), dirtyKey},
 		string(c), n, int64(ttl/time.Second), id).Err()
 }
+
+func viewKey(videoID, viewerID string) string { return "view:" + videoID + ":" + viewerID }
+
+// MarkView sets the BR-VIEW marker with SET NX EX. first is true when the marker was not
+// already there, that is, when the view counts.
+func (r *Redis) MarkView(ctx context.Context, videoID, viewerID string, ttl time.Duration) (bool, error) {
+	return r.rdb.SetNX(ctx, viewKey(videoID, viewerID), 1, ttl).Result()
+}

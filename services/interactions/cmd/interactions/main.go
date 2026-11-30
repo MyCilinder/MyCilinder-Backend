@@ -25,6 +25,7 @@ import (
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/likes"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/stats"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/store"
+	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/views"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/visibility"
 )
 
@@ -115,6 +116,7 @@ func run() error {
 	statsSvc := stats.NewService(guard, counterStore, repo)
 	likeSvc := likes.NewService(guard, repo, counterStore)
 	commentSvc := comments.NewService(guard, repo, counterStore)
+	viewSvc := views.NewService(guard, counterStore)
 
 	slog.Info("starting",
 		"jobsEnabled", cfg.JobsEnabled,
@@ -130,6 +132,7 @@ func run() error {
 		Stats:               statsSvc,
 		Likes:               likeSvc,
 		Comments:            commentSvc,
+		Views:               viewSvc,
 	})
 
 	srv := &http.Server{

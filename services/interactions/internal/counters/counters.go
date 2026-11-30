@@ -17,11 +17,16 @@ import (
 // StatsTTL is the lifetime of stats:{id}, renewed on every write.
 const StatsTTL = time.Hour
 
+// ViewDedupTTL is the BR-VIEW window: repeat views by the same viewer within it are not
+// counted.
+const ViewDedupTTL = 30 * time.Minute
+
 // Backend is the Redis side. *Redis implements it; tests use fakes.
 type Backend interface {
 	Get(ctx context.Context, id string) (domain.Stats, bool, error)
 	Rebuild(ctx context.Context, id string, base domain.Stats, ttl time.Duration) (domain.Stats, error)
 	Incr(ctx context.Context, id string, c domain.Counter, n int64, ttl time.Duration) error
+	MarkView(ctx context.Context, videoID, viewerID string, ttl time.Duration) (bool, error)
 }
 
 // DB is the durable side, implemented by *store.Store.
@@ -75,4 +80,19 @@ func (s *Store) Incr(ctx context.Context, id string, c domain.Counter, n int64) 
 		middleware.Logger(ctx).Warn("redis unavailable, counter update lost until reconcile",
 			"counter", string(c), "err", err)
 	}
+}
+
+// RecordView counts a view unless the same viewer was counted on the same video within
+// ViewDedupTTL (BR-VIEW). When Redis is down the view is counted without deduplication,
+// which Data Design §3.2 accepts. counted reports whether the view was counted.
+func (s *Store) RecordView(ctx context.Context, videoID, viewerID string) (counted bool) {
+	first, err := s.backend.MarkView(ctx, videoID, viewerID, ViewDedupTTL)
+	if err != nil {
+		middleware.Logger(ctx).Warn("redis unavailable, counting view without deduplication", "err", err)
+		first = true
+	}
+	if first {
+		s.Incr(ctx, videoID, domain.Views, 1)
+	}
+	return first
 }

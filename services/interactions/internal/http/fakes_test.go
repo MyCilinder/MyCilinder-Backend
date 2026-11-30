@@ -36,6 +36,7 @@ func testOptions() Options {
 		Stats:    &fakeStats{liked: map[string]bool{userSub: true}},
 		Likes:    &fakeLikes{},
 		Comments: &fakeComments{},
+		Views:    &fakeViews{},
 	}
 }
 
@@ -95,4 +96,19 @@ func (f *fakeComments) Post(_ context.Context, videoID, authorID, body string) (
 	f.lastBody = trimmed
 	return domain.Comment{ID: "5eed2000-0000-4000-8000-0000000000aa", VideoID: videoID, AuthorID: authorID,
 		AuthorName: domain.UnknownAuthorName, Body: trimmed, CreatedAt: time.Now()}, nil
+}
+
+type fakeViews struct{ viewers []string }
+
+func (f *fakeViews) Record(_ context.Context, videoID, userID, sessionID string) error {
+	if userID == "" {
+		if _, ok := domain.NormalizeID(sessionID); !ok {
+			return domain.Invalid("X-Session-Id", "format", "guests must send X-Session-Id with a UUID")
+		}
+	}
+	if videoID != readyVideo {
+		return domain.ErrNotFound
+	}
+	f.viewers = append(f.viewers, userID+sessionID)
+	return nil
 }

@@ -94,3 +94,18 @@ func TestIncr(t *testing.T) {
 	be.setDown(true)
 	s.Incr(ctx, vid, domain.Likes, 1)
 }
+
+func TestRecordViewDedup(t *testing.T) {
+	be := newFakeBackend()
+	s := New(be, newFakeDB())
+	ctx := context.Background()
+	if !s.RecordView(ctx, vid, "a") || s.RecordView(ctx, vid, "a") {
+		t.Fatal("first view must count, the repeat must not")
+	}
+	if !s.RecordView(ctx, vid, "b") {
+		t.Fatal("another viewer must count")
+	}
+	if be.deltas[vid].Views != 2 {
+		t.Errorf("views delta = %d, want 2", be.deltas[vid].Views)
+	}
+}
