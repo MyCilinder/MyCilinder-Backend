@@ -174,6 +174,9 @@ func run() error {
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       60 * time.Second,
+		// A Cognito access token is about 1-2 KB; 32 KB leaves room for every header
+		// the edge adds while capping abuse well below Go's 1 MB default.
+		MaxHeaderBytes: 32 << 10,
 	}
 
 	errCh := make(chan error, 1)
