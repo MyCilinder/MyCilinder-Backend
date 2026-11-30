@@ -39,14 +39,13 @@ func TestAllProblemsReportedTogether(t *testing.T) {
 		"RATE_LIMIT_WRITE":      "0",
 		"FLUSH_INTERVAL":        "10ms",
 		"LOG_LEVEL":             "loud",
-		"TRUSTED_PROXY_HOPS":    "-1",
 	}))
 	if err == nil {
 		t.Fatal("want an error")
 	}
 	for _, want := range []string{
 		"DATABASE_URL", "COGNITO_USER_POOL_ID", "COGNITO_CLIENT_ID", "ORIGIN_VERIFY_SECRET",
-		"PORT", "RATE_LIMIT_WRITE", "FLUSH_INTERVAL", "LOG_LEVEL", "TRUSTED_PROXY_HOPS",
+		"PORT", "RATE_LIMIT_WRITE", "FLUSH_INTERVAL", "LOG_LEVEL",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not mention %s: %v", want, err)

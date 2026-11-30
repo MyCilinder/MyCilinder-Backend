@@ -1,5 +1,5 @@
-// Package ratelimit implements fixed-window counters in Redis and a per-client-IP HTTP
-// middleware (SEC-09, Architecture §5 F3).
+// Package ratelimit implements fixed-window counters in Redis and per-client-IP and
+// per-user HTTP middleware (SEC-09, Architecture §5 F3).
 //
 // Every caller fails open: if Redis is unreachable, requests are allowed and a warning is
 // logged. Redis is an optimization for abuse resistance, not a dependency the request
@@ -119,6 +119,34 @@ func PerIP(l *Limiter, clientIP func(*http.Request) string) func(http.Handler) h
 				return
 			}
 			d, err := l.Hit(r.Context(), ip)
+			if err != nil {
+				middleware.Logger(r.Context()).Warn("rate limiter unavailable, allowing request", "err", err)
+			} else if !d.Allowed {
+				WriteRateLimited(w, r, d.RetryAfter)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// Hitter records one event for a key. *Limiter implements it.
+type Hitter interface {
+	Hit(ctx context.Context, key string) (Decision, error)
+}
+
+// PerUser counts every request per user and rejects requests over the limit with 429
+// and Retry-After. key returns the user id, normally the token subject; requests for
+// which it returns "" (guests) are not counted here. Mount it after authentication.
+func PerUser(l Hitter, key func(*http.Request) string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			k := key(r)
+			if k == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			d, err := l.Hit(r.Context(), k)
 			if err != nil {
 				middleware.Logger(r.Context()).Warn("rate limiter unavailable, allowing request", "err", err)
 			} else if !d.Allowed {

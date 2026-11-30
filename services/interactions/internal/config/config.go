@@ -40,11 +40,9 @@ type Config struct {
 	// OperatorsGroup is the cognito:groups value required on /ops routes.
 	OperatorsGroup string
 
-	// TrustedProxyHops is the number of trusted proxies in front of the service when
-	// reading X-Forwarded-For (0 locally). See ratelimit.ClientIP.
-	TrustedProxyHops int
-
-	// Per-user rate limits (SEC-09): requests per window for each class.
+	// Per-user rate limits (SEC-09): requests per window for each class. There is no
+	// per-IP limit here (guests are covered by the WAF rule), so unlike Auth the service
+	// reads no TRUSTED_PROXY_HOPS.
 	ReadLimit   int
 	WriteLimit  int
 	LimitWindow time.Duration
@@ -70,7 +68,6 @@ func Load(env *libconfig.Loader) (Config, error) {
 		CognitoUserPoolID:   env.Required("COGNITO_USER_POOL_ID"),
 		CognitoClientID:     env.Required("COGNITO_CLIENT_ID"),
 		OperatorsGroup:      env.String("OPERATORS_GROUP", "operators"),
-		TrustedProxyHops:    env.Int("TRUSTED_PROXY_HOPS", 0),
 		ReadLimit:           env.Int("RATE_LIMIT_READ", 100),
 		WriteLimit:          env.Int("RATE_LIMIT_WRITE", 20),
 		LimitWindow:         env.Duration("RATE_LIMIT_WINDOW", time.Minute),
@@ -90,9 +87,6 @@ func Load(env *libconfig.Loader) (Config, error) {
 	}
 	if cfg.Port < 1 || cfg.Port > 65535 {
 		errs = append(errs, fmt.Errorf("PORT: must be between 1 and 65535, got %d", cfg.Port))
-	}
-	if cfg.TrustedProxyHops < 0 {
-		errs = append(errs, fmt.Errorf("TRUSTED_PROXY_HOPS: must be 0 or more, got %d", cfg.TrustedProxyHops))
 	}
 	for name, n := range map[string]int{"RATE_LIMIT_READ": cfg.ReadLimit, "RATE_LIMIT_WRITE": cfg.WriteLimit} {
 		if n < 1 {

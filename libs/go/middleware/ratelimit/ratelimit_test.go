@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -90,5 +91,83 @@ func TestWriteRateLimitedRoundsUp(t *testing.T) {
 		if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != want {
 			t.Errorf("%v: code %d Retry-After %q, want %q", in, rec.Code, rec.Header().Get("Retry-After"), want)
 		}
+	}
+}
+
+// fakeHitter allows limit hits per key.
+type fakeHitter struct {
+	limit int64
+	n     map[string]int64
+}
+
+func (f *fakeHitter) Hit(_ context.Context, key string) (Decision, error) {
+	if f.n == nil {
+		f.n = map[string]int64{}
+	}
+	f.n[key]++
+	d := Decision{Count: f.n[key], Allowed: f.n[key] <= f.limit}
+	if !d.Allowed {
+		d.RetryAfter = 1500 * time.Millisecond
+	}
+	return d, nil
+}
+
+func userKey(r *http.Request) string { return r.Header.Get("X-User") }
+
+func TestPerUser(t *testing.T) {
+	h := PerUser(&fakeHitter{limit: 2}, userKey)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	do := func(user string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		if user != "" {
+			r.Header.Set("X-User", user)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	for i := 0; i < 2; i++ {
+		if rec := do("alice"); rec.Code != http.StatusNoContent {
+			t.Fatalf("hit %d = %d", i+1, rec.Code)
+		}
+	}
+	rec := do("alice")
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "2" {
+		t.Errorf("over the limit: %d, Retry-After %q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	if !strings.Contains(rec.Body.String(), "/problems/rate-limited") {
+		t.Errorf("body = %s", rec.Body)
+	}
+	// Another user has their own counter, and requests without a key are not counted.
+	if rec := do("bob"); rec.Code != http.StatusNoContent {
+		t.Errorf("bob = %d", rec.Code)
+	}
+	for i := 0; i < 5; i++ {
+		if rec := do(""); rec.Code != http.StatusNoContent {
+			t.Errorf("guest = %d", rec.Code)
+		}
+	}
+}
+
+func TestPerUserFailsOpen(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	l := New(unreachable(t), "test", 1, time.Minute)
+	h := PerUser(l, userKey)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	for i := 0; i < 3; i++ {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("X-User", "alice")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("request %d = %d, want 200 (fail open)", i+1, rec.Code)
+		}
+	}
+	if !strings.Contains(logs.String(), "rate limiter unavailable") {
+		t.Errorf("no warning logged: %s", logs.String())
 	}
 }

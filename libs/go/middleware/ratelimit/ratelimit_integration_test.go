@@ -107,3 +107,24 @@ func TestPerIPMiddleware(t *testing.T) {
 		t.Errorf("codes = %v", codes)
 	}
 }
+
+func TestPerUserMiddleware(t *testing.T) {
+	l := New(testRedis(t), uniquePrefix(), 2, time.Minute)
+	h := PerUser(l, func(r *http.Request) string { return r.Header.Get("X-User") })(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+
+	codes := []int{}
+	for range 3 {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		req.Header.Set("X-User", "11111111-1111-4111-8111-111111111111")
+		h.ServeHTTP(rec, req)
+		codes = append(codes, rec.Code)
+		if rec.Code == http.StatusTooManyRequests && rec.Header().Get("Retry-After") == "" {
+			t.Error("429 without Retry-After")
+		}
+	}
+	if codes[0] != 204 || codes[1] != 204 || codes[2] != 429 {
+		t.Errorf("codes = %v", codes)
+	}
+}

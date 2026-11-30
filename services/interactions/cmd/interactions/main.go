@@ -18,6 +18,7 @@ import (
 	"github.com/MyCilinder/MyCilinder-Backend/libs/go/db"
 	"github.com/MyCilinder/MyCilinder-Backend/libs/go/health"
 	"github.com/MyCilinder/MyCilinder-Backend/libs/go/middleware/jwtauth"
+	"github.com/MyCilinder/MyCilinder-Backend/libs/go/middleware/ratelimit"
 	"github.com/MyCilinder/MyCilinder-Backend/libs/go/redisclient"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/comments"
 	"github.com/MyCilinder/MyCilinder-Backend/services/interactions/internal/config"
@@ -154,6 +155,8 @@ func run() error {
 		Views:               viewSvc,
 		Reports:             reportSvc,
 		Queue:               queue,
+		ReadLimit:           ratelimit.New(rdb, "interactions:read", cfg.ReadLimit, cfg.LimitWindow),
+		WriteLimit:          ratelimit.New(rdb, "interactions:write", cfg.WriteLimit, cfg.LimitWindow),
 	})
 
 	srv := &http.Server{
