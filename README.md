@@ -250,6 +250,7 @@ MyCilinder-Backend/
 ├── libs/                # shared go/ and python/ libraries
 ├── migrations/          # SQL migrations per schema
 ├── deploy/local/        # Docker Compose
+├── deploy/migrate/      # migration image (one-off ECS task: role bootstrap + migrations)
 ├── .github/workflows/   # CI/CD per service
 └── docs/
     ├── requirement-specification/
