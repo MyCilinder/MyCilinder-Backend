@@ -118,6 +118,18 @@ func TestParseKey(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	// Env-var encodings: base64 of the PEM, and PEM with literal "\n" sequences.
+	flat := []byte(strings.ReplaceAll(strings.TrimSpace(string(pkcs8)), "\n", `\n`))
+	for name, b := range map[string][]byte{
+		"base64":       []byte(base64.StdEncoding.EncodeToString(pkcs8)),
+		"base64 + \\n": []byte(base64.StdEncoding.EncodeToString(pkcs1) + "\n"),
+		"literal \\n":  flat,
+	} {
+		got, err := ParseKey(b)
+		if err != nil || !got.Equal(key) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 	pub := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: x509.MarshalPKCS1PublicKey(&key.PublicKey)})
 	for name, b := range map[string][]byte{"empty": nil, "garbage": []byte("nope"), "public key": pub,
 		"bad body": pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("x")})} {
