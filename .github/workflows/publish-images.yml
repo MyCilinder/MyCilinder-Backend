@@ -3,7 +3,8 @@ name: Publish images to ECR
 # Runs on every push to main, including merged pull requests.
 # Each service in the matrix below is built from services/<name>/Dockerfile and pushed to the
 # ECR repository "<ECR_REPOSITORY_PREFIX>/<service>" with two tags: the commit SHA and "latest".
-# To add a service, add its name to the matrix.
+# To add a service, add its name to the matrix. Images whose Dockerfile lives elsewhere
+# (the migration image, deploy/migrate/Dockerfile) are listed under include with a dockerfile.
 on:
   push:
     branches: [main]
@@ -26,6 +27,9 @@ jobs:
       fail-fast: false
       matrix:
         service: [auth, catalog, interactions, upload, transcoder]
+        include:
+          - service: migrate
+            dockerfile: deploy/migrate/Dockerfile
     steps:
       - uses: actions/checkout@v4
 
@@ -44,7 +48,7 @@ jobs:
         with:
           # The build context is the repository root: services depend on libs/.
           context: .
-          file: services/${{ matrix.service }}/Dockerfile
+          file: ${{ matrix.dockerfile || format('services/{0}/Dockerfile', matrix.service) }}
           push: true
           provenance: false
           tags: |
