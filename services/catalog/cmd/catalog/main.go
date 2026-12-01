@@ -167,7 +167,7 @@ func run() error {
 	// Signed playback cookies. Without CLOUDFRONT_* the endpoint returns 503.
 	var signer playback.Signer
 	if cfg.PlaybackConfigured() {
-		key, err := cfsign.LoadKey(cfg.CloudFrontPrivateKeyFile)
+		key, err := cfg.LoadCloudFrontKey()
 		if err != nil {
 			return err
 		}

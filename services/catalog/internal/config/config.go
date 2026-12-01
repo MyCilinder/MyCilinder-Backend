@@ -9,12 +9,14 @@
 package config
 
 import (
+	"crypto/rsa"
 	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
 	libconfig "github.com/MyCilinder/MyCilinder-Backend/libs/go/config"
+	"github.com/MyCilinder/MyCilinder-Backend/services/catalog/internal/cfsign"
 )
 
 // Config is the full service configuration.
@@ -68,10 +70,13 @@ type Config struct {
 	OutputRetention     time.Duration
 
 	// Signed playback cookies (Interface Design §3.3). Locally the private key is a PEM
-	// file mounted into the container; on ECS it comes from Secrets Manager.
+	// file mounted into the container; on ECS the task definition injects it from
+	// Secrets Manager as CLOUDFRONT_PRIVATE_KEY (PEM or base64-encoded PEM). Set one of
+	// the two, not both.
 	CloudFrontDomain         string
 	CloudFrontKeyPairID      string
 	CloudFrontPrivateKeyFile string
+	CloudFrontPrivateKey     string
 }
 
 // Load reads the configuration and returns every problem at once.
@@ -101,6 +106,7 @@ func Load(env *libconfig.Loader) (Config, error) {
 		CloudFrontDomain:         env.String("CLOUDFRONT_DOMAIN", ""),
 		CloudFrontKeyPairID:      env.String("CLOUDFRONT_KEY_PAIR_ID", ""),
 		CloudFrontPrivateKeyFile: env.String("CLOUDFRONT_PRIVATE_KEY_FILE", ""),
+		CloudFrontPrivateKey:     env.String("CLOUDFRONT_PRIVATE_KEY", ""),
 	}
 	cfg.DatabaseReaderURL = env.String("DATABASE_READER_URL", cfg.DatabaseURL)
 	if cfg.OriginVerifyEnabled {
@@ -134,15 +140,35 @@ func Load(env *libconfig.Loader) (Config, error) {
 	}
 	// CloudFront signing is all or nothing: a partial setup would fail on the first
 	// playback request instead of at startup.
-	cf := []string{cfg.CloudFrontDomain, cfg.CloudFrontKeyPairID, cfg.CloudFrontPrivateKeyFile}
+	if cfg.CloudFrontPrivateKey != "" && cfg.CloudFrontPrivateKeyFile != "" {
+		errs = append(errs, errors.New("CLOUDFRONT_PRIVATE_KEY and CLOUDFRONT_PRIVATE_KEY_FILE: set only one"))
+	}
+	cf := []string{cfg.CloudFrontDomain, cfg.CloudFrontKeyPairID, cfg.cloudFrontKeySource()}
 	if set := countSet(cf); set != 0 && set != len(cf) {
-		errs = append(errs, errors.New("CLOUDFRONT_DOMAIN, CLOUDFRONT_KEY_PAIR_ID and CLOUDFRONT_PRIVATE_KEY_FILE: set all three or none"))
+		errs = append(errs, errors.New("CLOUDFRONT_DOMAIN, CLOUDFRONT_KEY_PAIR_ID and CLOUDFRONT_PRIVATE_KEY (or CLOUDFRONT_PRIVATE_KEY_FILE): set all three or none"))
 	}
 	return cfg, errors.Join(append([]error{env.Err()}, errs...)...)
 }
 
 // PlaybackConfigured reports whether CloudFront signing settings are present.
 func (c Config) PlaybackConfigured() bool { return c.CloudFrontDomain != "" }
+
+// cloudFrontKeySource returns whichever of the key value or key file is set.
+func (c Config) cloudFrontKeySource() string {
+	if c.CloudFrontPrivateKey != "" {
+		return c.CloudFrontPrivateKey
+	}
+	return c.CloudFrontPrivateKeyFile
+}
+
+// LoadCloudFrontKey returns the signing key from CLOUDFRONT_PRIVATE_KEY if set,
+// otherwise from the file at CLOUDFRONT_PRIVATE_KEY_FILE.
+func (c Config) LoadCloudFrontKey() (*rsa.PrivateKey, error) {
+	if c.CloudFrontPrivateKey != "" {
+		return cfsign.ParseKey([]byte(c.CloudFrontPrivateKey))
+	}
+	return cfsign.LoadKey(c.CloudFrontPrivateKeyFile)
+}
 
 func countSet(values []string) int {
 	n := 0

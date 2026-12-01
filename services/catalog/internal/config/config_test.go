@@ -55,6 +55,7 @@ func TestLoadErrors(t *testing.T) {
 		{"jobs need bucket", with(base(), "JOBS_ENABLED", "true"), []string{"HLS_OUTPUT_BUCKET"}},
 		{"bad duration", with(base(), "JOB_INTERVAL", "often"), []string{"JOB_INTERVAL"}},
 		{"duration too short", with(base(), "OUTPUT_RETENTION", "0s"), []string{"OUTPUT_RETENTION"}},
+		{"cloudfront key and file", with(with(with(with(base(), "CLOUDFRONT_DOMAIN", "d1.cloudfront.net"), "CLOUDFRONT_KEY_PAIR_ID", "K1"), "CLOUDFRONT_PRIVATE_KEY", "x"), "CLOUDFRONT_PRIVATE_KEY_FILE", "/k.pem"), []string{"set only one"}},
 		{"partial cloudfront", with(base(), "CLOUDFRONT_DOMAIN", "d123.cloudfront.net"), []string{"set all three or none"}},
 	}
 	for _, tt := range tests {

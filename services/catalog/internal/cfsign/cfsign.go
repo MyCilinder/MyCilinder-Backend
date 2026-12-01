@@ -11,9 +11,11 @@
 package cfsign
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -59,9 +61,11 @@ func LoadKey(path string) (*rsa.PrivateKey, error) {
 	return ParseKey(b)
 }
 
-// ParseKey parses an RSA private key in PEM form, PKCS #1 or PKCS #8.
+// ParseKey parses an RSA private key in PEM form, PKCS #1 or PKCS #8. It also accepts
+// the forms an environment variable tends to produce: PEM with literal "\n" sequences
+// instead of newlines, or the whole PEM base64-encoded.
 func ParseKey(pemBytes []byte) (*rsa.PrivateKey, error) {
-	block, _ := pem.Decode(pemBytes)
+	block, _ := pem.Decode(normalizePEM(pemBytes))
 	if block == nil {
 		return nil, errors.New("cloudfront key: no PEM block found")
 	}
@@ -85,6 +89,18 @@ func ParseKey(pemBytes []byte) (*rsa.PrivateKey, error) {
 	default:
 		return nil, fmt.Errorf("cloudfront key: unexpected PEM block %q", block.Type)
 	}
+}
+
+// normalizePEM turns env-var encodings of a PEM key back into plain PEM.
+func normalizePEM(b []byte) []byte {
+	b = bytes.TrimSpace(b)
+	if bytes.HasPrefix(b, []byte("-----BEGIN")) {
+		return bytes.ReplaceAll(b, []byte(`\n`), []byte("\n"))
+	}
+	if d, err := base64.StdEncoding.DecodeString(string(b)); err == nil {
+		return d
+	}
+	return b
 }
 
 // New returns a Signer. domain is the distribution domain without a scheme
